@@ -4,7 +4,7 @@ A root module (Magisk / KernelSU / APatch) that sets **any font from [Dafont](ht
 
 Built for the **Pixel 9** (Android 14–17, Google Sans + Roboto). It also works on most other phones running Android 8+.
 
-To support me - [****](https://ko-fi.com/strumzino)
+To support me - (https://ko-fi.com/strumzino)
 
 ## Features
 
