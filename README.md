@@ -91,10 +91,3 @@ Data lives in `/data/adb/pixelfont` (library, active font, log). Uninstalling th
 - Browsing and live previews need an HTTPS client (the busybox in Magisk / KernelSU / APatch, or `curl`). Live previews download each font (usually 50–500 KB) as it scrolls into view; turn them off in Settings to save data. If a download fails, PixelFont opens it in your browser, and you can then pick the file from the **Downloads** tab.
 - If something goes wrong, use **Reset to default font**, disable the module, or just wait: the boot-loop guard reverts automatically.
 
-## Build
-
-```sh
-./build.sh   # -> out/PixelFont.zip
-```
-
-Pushing a `v*` tag publishes a GitHub release with the zip.
