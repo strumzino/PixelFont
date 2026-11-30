@@ -118,7 +118,7 @@ update_desc() {
   fi
   roles_pending && st="$st (reboot to apply)"
   st=$(printf '%s' "$st" | tr -d '|\n\\&')
-  sed -i "s|^description=.*|description=Pick any font from Dafont and make it your system font. Open the WebUI to choose a font. Status: $st.|" "$prop"
+  sed -i "s|^description=.*|description=⚠ Disable Umount modules for SystemUI, Pixel Launcher and Settings - or fonts will not apply correctly. Pick any font from Dafont in the WebUI. Status: $st.|" "$prop"
 }
 
 # ---------------------------------------------------------------- roles (areas)

@@ -22,6 +22,18 @@
   </header>
 
   <main>
+    <!-- Setup notice: shown until the user dismisses it with the X -->
+    <section class="notice" id="umountNotice" role="note">
+      <div class="notice-text">
+        <b>Important</b>
+        Disable <b>Umount modules</b> for <b>System UI</b>, <b>Pixel Launcher</b> and <b>Settings</b> in your root manager, or fonts will not apply correctly.
+      </div>
+      <button class="x-btn" id="umountNoticeClose" aria-label="Dismiss this notice permanently" title="Don't show again">✕</button>
+    </section>
+    <script>
+      try { if (localStorage.getItem('pf_notice_umount') === 'dismissed') document.getElementById('umountNotice').classList.add('hidden'); } catch (_) {}
+    </script>
+
     <!-- Current state -->
     <section class="card status">
       <div class="label">System font</div>

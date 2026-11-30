@@ -30,6 +30,8 @@ Built for the **Pixel 9** (Android 14–17, Google Sans + Roboto). It also works
 
 ## Install
 
+> **Important:** disable **Umount modules** for **System UI**, **Pixel Launcher** and **Settings** in your root manager, or fonts will not apply correctly. On KernelSU: Superuser → ⋮ → Show system apps → tap the app → App Profile → Custom → turn off *Umount modules* (or turn off *Umount modules by default*). On Magisk, keep those apps off the DenyList.
+
 1. Download `PixelFont.zip` from [Releases](https://github.com/strumzino/PixelFont/releases), or from the latest *Build module* workflow run.
 2. Flash it in Magisk, KernelSU or APatch, then reboot.
 3. Open the WebUI:

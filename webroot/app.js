@@ -138,6 +138,7 @@ async function loadSettings() {
     if (c.sample) settings.sample = c.sample;
     if (c.size && +c.size >= 18 && +c.size <= 44) settings.size = +c.size;
     if (c.live) settings.live = c.live !== 'off';
+    if (c.notice_umount === 'dismissed') $('umountNotice').classList.add('hidden');
   } catch (_) { /* defaults */ }
   if (!document.querySelector('.theme-opt.selected')) applyTheme(settings.theme);
   $('sampleInput').value = settings.sample;
@@ -907,6 +908,11 @@ $('liveToggle').addEventListener('change', () => {
   if (settings.live) rewatchUnfinished();
 });
 $('runCheck').addEventListener('click', runCheck);
+$('umountNoticeClose').addEventListener('click', () => {
+  $('umountNotice').classList.add('hidden');
+  lsSet('pf_notice_umount', 'dismissed');
+  saveSetting('notice_umount', 'dismissed');
+});
 $('clearTemp').addEventListener('click', async () => {
   await cleanupTemp();
   refreshStorage();
