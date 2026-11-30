@@ -162,6 +162,8 @@ function cleanupTemp() {
 
 let status = null;
 
+const roleById = (id) => (status && status.roles ? status.roles.find((r) => r.id === id) : null);
+
 async function refreshStatus() {
   try {
     status = await pf('status');
@@ -172,24 +174,77 @@ async function refreshStatus() {
     return;
   }
   $('device').textContent = `${status.model || status.device} · Android ${status.android} · ${status.root}`;
-  $('currentFont').textContent = status.bootedName || 'Default system font';
-  const hints = [];
-  if (status.pending) hints.push(status.activeName ? `Next boot: ${status.activeName}` : 'Next boot: default system font');
-  hints.push(`${status.targets} system font files will be replaced`);
-  $('statusHint').textContent = hints.join(' · ');
+  const all = roleById('all');
+  const custom = status.roles.filter((r) => r.id !== 'all' && r.font);
+  $('currentFont').textContent = all.fontName || (custom.length ? 'Custom fonts' : 'Default system font');
+  $('statusHint').textContent = custom.length
+    ? `Plus a different font for ${custom.map((r) => r.label).join(', ')}`
+    : (all.font ? 'Used everywhere' : 'Pick a font below, then choose where to use it');
   $('pendingBox').classList.toggle('hidden', !status.pending);
-  $('resetBtn').disabled = !status.active && !status.booted;
+  $('resetBtn').disabled = !status.roles.some((r) => r.font || r.booted);
+  renderAreas();
   $('aboutVersion').textContent = status.version || '?';
   $('aboutRoot').textContent = status.root;
   $('aboutDevice').textContent = `${status.model} (${status.device}), Android ${status.android}`;
 }
 
-async function applyFont(id) {
-  const r = await busy('Setting font…', () => pf('apply', id));
+// One row per area of the system that can have its own font.
+function renderAreas() {
+  const all = roleById('all');
+  const rows = status.roles.filter((r) => r.id === 'all' || r.targets > 0).map((r) => {
+    let value;
+    if (r.font) value = el('span', {}, r.fontName);
+    else if (r.id === 'all') value = el('span', { class: 'inherit' }, 'Default');
+    else value = el('span', { class: 'inherit' }, all.font ? 'Same as Everywhere' : 'Default');
+    const changed = r.font !== r.booted;
+    return el('div', { class: 'area-row' },
+      el('div', { class: 'area-label' }, r.label, el('small', {}, `${r.targets} font file${r.targets === 1 ? '' : 's'}`)),
+      el('div', { class: 'area-value' },
+        el('div', {}, value, changed ? el('span', { class: 'soon' }, 'after reboot') : null),
+        r.font ? el('button', {
+          class: 'x-btn',
+          title: r.id === 'all' ? 'Back to the default font' : 'Use the Everywhere font here',
+          'aria-label': `Clear the ${r.label} font`,
+          onclick: async () => {
+            const res = await busy('Updating…', () => pf('unset', r.id));
+            if (res) { await refreshStatus(); loadLibrary(); }
+          },
+        }, '✕') : null,
+      ),
+    );
+  });
+  $('areas').replaceChildren(...rows);
+}
+
+// Asks where a font should be used. Resolves to a role id, or null if cancelled.
+function pickArea(fontName) {
+  return new Promise((resolve) => {
+    const close = (role) => {
+      $('areaDialog').classList.add('hidden');
+      $('areaBackdrop').classList.add('hidden');
+      resolve(role);
+    };
+    $('areaTitle').textContent = `Use “${fontName}” for…`;
+    const roles = status && status.roles ? status.roles.filter((r) => r.id === 'all' || r.targets > 0) : [{ id: 'all', label: 'Everywhere', desc: '' }];
+    $('areaList').replaceChildren(...roles.map((r) => el('button', { class: `area-opt${r.id === 'all' ? ' main' : ''}`, onclick: () => close(r.id) },
+      el('b', {}, r.label),
+      r.desc ? el('small', {}, r.desc) : null,
+      r.fontName ? el('span', { class: 'now' }, `Now: ${r.fontName}`) : null,
+    )));
+    $('areaCancel').onclick = () => close(null);
+    $('areaBackdrop').onclick = () => close(null);
+    $('areaDialog').classList.remove('hidden');
+    $('areaBackdrop').classList.remove('hidden');
+  });
+}
+
+async function applyFont(id, role) {
+  const r = await busy('Setting font…', () => pf('apply', id, role));
   if (!r) return;
   await refreshStatus();
   loadLibrary();
-  toast(`Font set (${r.targets} files). Reboot to see it everywhere.`);
+  const area = roleById(role);
+  toast(`Font set for ${area ? area.label : role} (${r.targets} files). Reboot to see it.`);
 }
 
 /* ------------------------------------------------------- live font previews */
@@ -429,7 +484,7 @@ function dafontCard(f) {
     preview,
     el('div', { class: 'weights' }),
     el('div', { class: 'factions' },
-      el('button', { class: 'btn primary small', onclick: () => downloadAndApply(f.slug, name) }, 'Use as system font'),
+      el('button', { class: 'btn primary small', onclick: () => downloadAndApply(f.slug, name) }, 'Use font…'),
       el('button', { class: 'btn tonal small', onclick: () => downloadOnly(f.slug, name) }, 'Save'),
       el('span', { class: 'fstats' }, [f.size, f.downloads && `${f.downloads} downloads`].filter(Boolean).join(' · ')),
     ),
@@ -460,8 +515,10 @@ async function downloadFont(slug, name) {
 }
 
 async function downloadAndApply(slug, name) {
+  const role = await pickArea(name);
+  if (!role) return;
   const r = await downloadFont(slug, name);
-  if (r) await applyFont(r.id);
+  if (r) await applyFont(r.id, role);
 }
 
 async function downloadOnly(slug, name) {
@@ -507,7 +564,15 @@ async function loadDownloads() {
       el('div', { class: 'fpreview' }),
       el('div', { class: 'weights' }),
       el('div', { class: 'factions' },
-        el('button', { class: 'btn primary small', onclick: async () => { const r = await importIt(); if (r) await applyFont(r.id); } }, 'Use as system font'),
+        el('button', {
+          class: 'btn primary small',
+          onclick: async () => {
+            const role = await pickArea(display);
+            if (!role) return;
+            const r = await importIt();
+            if (r) await applyFont(r.id, role);
+          },
+        }, 'Use font…'),
         el('button', { class: 'btn tonal small', onclick: async () => { const r = await importIt(); if (r) { toast(`${r.name} added to My fonts`); loadLibrary(); } } }, 'Save'),
       ),
     );
@@ -532,19 +597,28 @@ async function loadLibrary() {
     return;
   }
   box.replaceChildren(...list.map((f) => {
-    const card = el('div', { class: `fcard${f.active ? ' active' : ''}`, 'data-inspect': JSON.stringify(['lib', f.id]) },
+    const name = decodeEntities(f.name);
+    const used = f.roles || [];
+    const labels = used.map((r) => (roleById(r) ? roleById(r).label : r));
+    const card = el('div', { class: `fcard${used.length ? ' active' : ''}`, 'data-inspect': JSON.stringify(['lib', f.id]) },
       el('div', { class: 'fhead' },
         el('div', {},
-          el('div', { class: 'ftitle' }, decodeEntities(f.name)),
+          el('div', { class: 'ftitle' }, name),
           el('div', { class: 'fmeta' }, `${f.files.length} file${f.files.length === 1 ? '' : 's'}`),
         ),
-        f.active ? el('span', { class: 'badge' }, 'Selected') : null,
+        used.length ? el('span', { class: 'badge' }, labels.join(', ')) : null,
       ),
       el('div', { class: 'fpreview' }),
       el('div', { class: 'weights' }),
       el('div', { class: 'factions' },
-        f.active ? null : el('button', { class: 'btn primary small', onclick: () => applyFont(f.id) }, 'Use as system font'),
-        f.active ? null : el('button', {
+        el('button', {
+          class: 'btn primary small',
+          onclick: async () => {
+            const role = await pickArea(name);
+            if (role) await applyFont(f.id, role);
+          },
+        }, 'Use font…'),
+        used.length ? null : el('button', {
           class: 'btn danger small',
           onclick: async () => {
             const r = await busy('Deleting…', () => pf('delete', f.id));
@@ -571,14 +645,84 @@ async function refreshStorage() {
 }
 
 function loadAdvanced() {
-  pf('plan').then((list) => {
-    if (list.length) {
-      $('targets').textContent = list.map((p) => `${p.target}  ←  ${p.source}`).join('\n');
-    } else {
-      pf('targets').then((t) => { $('targets').textContent = `No font selected. These files would be replaced:\n${t.join('\n')}`; });
-    }
-  }).catch((e) => { $('targets').textContent = e.message; });
   pf('log').then((r) => { $('log').textContent = r.log || '(empty)'; }).catch(() => {});
+}
+
+const CHECK_LABELS = {
+  replaced: ['✓', 'Your font is in use'],
+  not_replaced: ['✗', 'Should use your font but does not (another module may be overriding it, or a reboot is needed)'],
+  stock: ['○', 'Targeted, but this area is set to the default font'],
+  untouched: ['·', 'Not changed by PixelFont (emoji, symbols, other scripts…)'],
+};
+let lastCheck = null;
+
+async function runCheck() {
+  const out = $('checkOut');
+  out.classList.remove('hidden');
+  out.replaceChildren(el('div', { class: 'loading' }, el('div', { class: 'spinner small' }), 'Checking font files…'));
+  let r;
+  try {
+    r = await pf('check');
+  } catch (e) {
+    out.replaceChildren(el('div', { class: 'check-msg' }, e.message));
+    return;
+  }
+  lastCheck = r;
+  const count = (st) => r.files.filter((f) => f.status === st).length;
+  const bad = count('not_replaced');
+  const msg = bad
+    ? `${bad} file${bad === 1 ? '' : 's'} should use your font but don't. If you changed fonts since the last boot, reboot first. Otherwise copy this report and share it.`
+    : count('replaced') ? 'Every targeted file is using your font.'
+      : (status && status.pending ? 'Reboot to apply your font, then check again.' : 'No font is applied right now.');
+  const show = (f) => f.status !== 'untouched' || $('checkAll')?.checked;
+  const list = el('div', { class: 'check-list' });
+  const fill = () => list.replaceChildren(...r.files.filter(show).map((f) => {
+    const [mark] = CHECK_LABELS[f.status];
+    return el('div', { class: f.status === 'not_replaced' ? 'bad' : '', title: CHECK_LABELS[f.status][1] },
+      el('span', { class: 'st' }, mark),
+      el('span', {}, `${f.path}${f.role ? `  [${f.role}]` : ''}${f.source ? `  ← ${f.source}` : ''}`));
+  }));
+  const allToggle = el('label', { class: 'switch-row' }, el('span', {}, 'Show all font files'), el('input', { type: 'checkbox', id: 'checkAll' }));
+  out.replaceChildren(
+    el('div', { class: 'check-sum' },
+      el('span', { class: 'pill ok' }, `✓ ${count('replaced')} in use`),
+      el('span', { class: `pill${bad ? ' bad' : ''}` }, `✗ ${bad} not applied`),
+      el('span', { class: 'pill' }, `○ ${count('stock')} default`),
+      el('span', { class: 'pill' }, `· ${count('untouched')} other`),
+    ),
+    el('p', { class: 'check-msg' }, msg),
+    allToggle,
+    list,
+    el('div', { class: 'row-btns' }, el('button', { class: 'btn tonal small', onclick: copyReport }, 'Copy report')),
+  );
+  allToggle.querySelector('input').addEventListener('change', fill);
+  fill();
+}
+
+function reportText() {
+  const lines = [`PixelFont ${status?.version || ''} on ${status?.model || '?'} (${status?.device || '?'}), Android ${status?.android || '?'} (API ${status?.sdk || '?'}), ${status?.root || '?'}`];
+  if (status) lines.push(`Areas: ${status.roles.map((r) => `${r.id}=${r.font || '-'} (boot: ${r.booted || '-'}, ${r.targets} files)`).join('; ')}`);
+  if (lastCheck) {
+    lines.push(`Check ran in ${lastCheck.namespace} namespace, ${lastCheck.mounts} font mounts`);
+    lastCheck.files.forEach((f) => lines.push(`${CHECK_LABELS[f.status][0]} ${f.path}${f.role ? ` [${f.role}]` : ''}${f.source ? ` <- ${f.source}` : ''}`));
+  }
+  return lines.join('\n');
+}
+
+async function copyReport() {
+  const text = reportText();
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Report copied');
+    return;
+  } catch (_) { /* fall back below */ }
+  const ta = el('textarea', { readonly: 'readonly', style: 'position:fixed;opacity:0' });
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  const ok = document.execCommand && document.execCommand('copy');
+  ta.remove();
+  toast(ok ? 'Report copied' : 'Could not copy. Long-press the list to select it instead.');
 }
 
 function openSettings() {
@@ -636,7 +780,7 @@ $('resetBtn').addEventListener('click', async () => {
   if (!r) return;
   await refreshStatus();
   loadLibrary();
-  toast('Default font restored. Reboot to finish.');
+  toast('Default font restored everywhere. Reboot to finish.');
 });
 $('rebootBtn').addEventListener('click', () => busy('Rebooting…', () => pf('reboot')));
 
@@ -644,7 +788,7 @@ $('rebootBtn').addEventListener('click', () => busy('Rebooting…', () => pf('re
 $('settingsBtn').addEventListener('click', openSettings);
 $('settingsClose').addEventListener('click', closeSettings);
 $('settingsBackdrop').addEventListener('click', closeSettings);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettings(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSettings(); $('areaCancel').click(); } });
 document.querySelectorAll('.theme-opt').forEach((b) => b.addEventListener('click', () => {
   applyTheme(b.dataset.theme);
   saveSetting('theme', b.dataset.theme);
@@ -658,6 +802,7 @@ $('liveToggle').addEventListener('change', () => {
   saveSetting('live', settings.live ? 'on' : 'off');
   if (settings.live) rewatchUnfinished();
 });
+$('runCheck').addEventListener('click', runCheck);
 $('clearTemp').addEventListener('click', async () => {
   await cleanupTemp();
   refreshStorage();

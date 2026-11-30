@@ -25,7 +25,7 @@ echo 0 > /data/adb/pixelfont/bootcount
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/pixelfont.sh" 0 0 0755
-for s in post-fs-data.sh service.sh action.sh uninstall.sh; do
+for s in post-fs-data.sh post-mount.sh service.sh action.sh uninstall.sh; do
   [ -f "$MODPATH/$s" ] && set_perm "$MODPATH/$s" 0 0 0755
 done
 

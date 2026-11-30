@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.3.0
+- **Fix:** fonts in `/product` (Google Sans: status bar clock, quick settings) or `/system` could stay stock when another module's mount hid PixelFont's bind mounts. The font is now also shipped in the module's own `system/` tree, so the root manager mounts it with everything else. On KernelSU / APatch, `post-mount.sh` repairs anything still hidden.
+- **Different fonts per area:** Everywhere, Clock, System UI, System UI text and Apps. Choose the area when you tap *Use font…*; clear an area with ✕ on the status card.
+- **Font check** in Settings → Advanced: shows which font files really use your font right now, with a copyable report.
+- Settings from v1.2 are migrated automatically.
+
 ## v1.2.0
 - Browse Dafont entirely in the app: opens on **Top** fonts, infinite scroll, and a **Theme** dropdown with every Dafont category (verified IDs).
 - Live previews load automatically as you scroll: the font itself plus a chip per weight/italic, with a single-weight warning. Shown in Browse, Downloads and My fonts.

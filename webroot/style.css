@@ -221,3 +221,45 @@ summary { cursor: pointer; font-weight: 600; }
   background: #2b2f38; color: #fff; padding: 10px 16px; border-radius: 12px; z-index: 31;
   max-width: calc(100% - 32px); font-size: 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, .3); border: 1px solid #fff2;
 }
+
+/* ---------------------------------------------------------------- areas */
+.areas { display: flex; flex-direction: column; margin-top: 10px; border-top: 1px solid var(--border); }
+.area-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.area-row:last-child { border-bottom: 0; }
+.area-label { font-weight: 600; font-size: 14px; }
+.area-label small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+.area-value { display: flex; align-items: center; gap: 6px; text-align: right; font-size: 14px; min-width: 0; }
+.area-value .inherit { color: var(--muted); }
+.area-value .soon { color: var(--warn-text); font-size: 11px; display: block; }
+.x-btn { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }
+
+.dialog {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; max-height: 85vh; overflow-y: auto;
+  background: var(--bg); border-top: 1px solid var(--border); border-radius: 22px 22px 0 0;
+  padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px) + var(--window-inset-bottom, 0px));
+  max-width: 720px; margin: 0 auto; animation: slideup .18s ease-out;
+}
+@keyframes slideup { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+.dialog h2 { margin: 0 0 12px; font-size: 19px; word-break: break-word; }
+.area-list { display: flex; flex-direction: column; gap: 8px; }
+.area-opt {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; cursor: pointer;
+  padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit;
+}
+.area-opt b { font-size: 15px; }
+.area-opt small { color: var(--muted); font-size: 12px; }
+.area-opt .now { color: var(--primary); font-size: 12px; font-weight: 600; }
+.area-opt.main { border-color: var(--primary); }
+
+/* ---------------------------------------------------------------- font check */
+.check-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.check-head small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.check-sum { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.pill { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--surface-2); }
+.pill.ok { background: var(--tonal); color: var(--on-tonal); }
+.pill.bad { background: var(--danger-bg); color: var(--danger); }
+.check-list { font: 12px/1.5 ui-monospace, monospace; max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 6px 8px; }
+.check-list div { display: flex; gap: 8px; word-break: break-all; }
+.check-list .st { flex: none; width: 1.2em; }
+.check-list .bad { color: var(--danger); }
+.check-msg { font-size: 13px; margin: 6px 0; }

@@ -8,7 +8,16 @@ Built for the **Pixel 9** (Android 14–17, Google Sans + Roboto). It also works
 
 - **Browse Dafont inside the app.** It opens on Dafont's **Top** fonts, keeps loading more as you scroll, and has a **Theme** dropdown with every Dafont category (Fancy, Techno, Gothic, Basic, Script, Pixel/bitmap, New fonts, …) plus search.
 - **Live previews with no extra taps.** Each font is rendered in the real font as you scroll: a sample line, plus a chip for every weight and italic it includes. A badge flags single-weight fonts, where bold text will look the same as regular. Previews show the card's own preview text and size.
-- **One tap to apply:** *Use as system font* downloads, installs and applies the font. *Save* adds it to **My fonts**.
+- **One tap to apply:** *Use font…* downloads, installs and applies the font. *Save* adds it to **My fonts**.
+- **Different fonts for different areas.** When you use a font, you choose where it goes:
+  - **Everywhere**
+  - **Clock** (Google Sans Clock)
+  - **System UI**: status bar, quick settings, headings (Google Sans)
+  - **System UI text**: smaller system text (Google Sans Text)
+  - **Apps** (Roboto or your phone's own font)
+
+  Areas you don't set follow *Everywhere*. Only the areas your phone actually has are shown (Clock, System UI and System UI text are Pixel / Google Sans fonts).
+- **Font check** (Settings → Advanced): lists every font file on the phone and whether your font is really in use for it right now, with a *Copy report* button for troubleshooting.
 - **Downloads tab:** any `.zip`, `.ttf` or `.otf` in your Download folder, also previewed live.
 - **Reset to default font:** goes back to the stock font.
 - **Settings (cog, top right):**
@@ -30,7 +39,13 @@ Built for the **Pixel 9** (Android 14–17, Google Sans + Roboto). It also works
 
 ## How it works
 
-At `post-fs-data` (before zygote starts), the chosen font is **bind-mounted** over the system UI font files. Nothing in `/system` or `/product` is changed. These files are replaced:
+Each chosen font is copied to `/data/adb/pixelfont/active/`. At `post-fs-data` (before zygote starts), PixelFont:
+
+1. Writes the replacement files into the **module's own `system/` folder** (for example `system/product/fonts/GoogleSans-Regular.ttf`). Magisk, KernelSU or APatch then mount them together with every other module. This means another module that touches `/system` or `/product`, such as an emoji module, can no longer hide the font.
+2. **Bind-mounts** the same files directly over the system font files, for files the module folder can't cover (e.g. `/my_product`).
+3. On KernelSU / APatch, `post-mount.sh` runs after all modules are mounted and re-mounts anything that still isn't using your font.
+
+Nothing in `/system` or `/product` is changed. These files are replaced:
 
 | Where | Files |
 | --- | --- |

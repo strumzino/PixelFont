@@ -5,11 +5,14 @@
 # It also works from a root shell:
 #   su -c sh /data/adb/modules/pixelfont/pixelfont.sh help
 #
-# How it works: the chosen font is copied to /data/adb/pixelfont/active and,
-# at post-fs-data (before zygote starts), it is bind-mounted over the system's
-# UI font files (Roboto*, Google Sans*, OEM sans fonts and whatever fonts.xml
-# lists for "sans-serif"). Nothing in /system is modified, so "Reset" plus a
-# reboot always brings back the stock font.
+# How it works: each chosen font is copied to /data/adb/pixelfont/active/<id>.
+# Fonts are assigned to "areas" (roles): everywhere, clock, system UI, system UI
+# text and apps. At post-fs-data (before zygote starts) the replacement files
+# are written into the module's own system/ tree, so the root manager mounts
+# them together with every other module, and they are also bind-mounted over
+# the system font files directly. post-mount.sh (KernelSU/APatch) repairs any
+# bind mount another module's overlay hid. Nothing in /system is modified, so
+# "Reset" plus a reboot always brings back the stock font.
 
 MODDIR=$(cd "${0%/*}" 2>/dev/null && pwd)
 [ -f "$MODDIR/module.prop" ] || MODDIR=/data/adb/modules/pixelfont
@@ -17,8 +20,9 @@ MODDIR=$(cd "${0%/*}" 2>/dev/null && pwd)
 DATA=${PF_DATA:-/data/adb/pixelfont}
 LIB=$DATA/library
 ACTIVE=$DATA/active
-STATE=$DATA/active.name
-BOOTED=$DATA/booted.name
+ROLES=$DATA/roles.conf        # role=<library id>, one per line
+BOOTED=$DATA/booted.conf      # copy of roles.conf as it was at the last boot
+OLD_STATE=$DATA/active.name   # v1.x single-font state, migrated on first run
 BOOTCOUNT=$DATA/bootcount
 TMPD=$DATA/tmp
 CACHE=$DATA/cache
@@ -101,17 +105,106 @@ root_impl() {
 update_desc() {
   prop=$MODDIR/module.prop
   [ -w "$prop" ] || return 0
-  active=$(cat "$STATE" 2>/dev/null)
-  booted=$(cat "$BOOTED" 2>/dev/null)
-  if [ -n "$active" ]; then
-    name=$(cat "$LIB/$active/name.txt" 2>/dev/null || echo "$active")
-    st="Font: $name"
+  all=$(role_font all)
+  if [ -n "$all" ]; then
+    st="Font: $(font_name "$all")"
+    [ "$(grep -vc '^all=' "$ROLES" 2>/dev/null)" -gt 0 ] && st="$st + custom areas"
+  elif [ -s "$ROLES" ]; then
+    st="custom fonts for some areas"
   else
     st="stock font"
   fi
-  [ "$active" != "$booted" ] && st="$st (reboot to apply)"
+  roles_pending && st="$st (reboot to apply)"
   st=$(printf '%s' "$st" | tr -d '|\n\\&')
   sed -i "s|^description=.*|description=Pick any font from Dafont and make it your system font. Open the WebUI to choose a font. Status: $st.|" "$prop"
+}
+
+# ---------------------------------------------------------------- roles (areas)
+
+ROLE_IDS="all clock ui text apps"
+
+role_label() {
+  case "$1" in
+    all) echo "Everywhere" ;;
+    clock) echo "Clock" ;;
+    ui) echo "System UI" ;;
+    text) echo "System UI text" ;;
+    apps) echo "Apps" ;;
+  esac
+}
+
+role_desc() {
+  case "$1" in
+    all) echo "Every replaced font, except areas below that have their own font" ;;
+    clock) echo "Clock fonts, such as the lock screen clock (Google Sans Clock)" ;;
+    ui) echo "Status bar, quick settings, notification and Settings headings (Google Sans)" ;;
+    text) echo "Smaller text in quick settings, notifications and system apps (Google Sans Text)" ;;
+    apps) echo "Text in most apps and anything else that uses the default font (Roboto or your phone's own font)" ;;
+  esac
+}
+
+# Same classification in awk, used by plan(), status and the font check.
+AWK_ROLE='
+function role(b) {
+  if (b ~ /[Cc]lock/) return "clock"
+  if (b ~ /^GoogleSansText/) return "text"
+  if (b ~ /^GoogleSans/) return "ui"
+  return "apps" }
+'
+
+valid_role() { case " $ROLE_IDS " in *" $1 "*) return 0 ;; esac; return 1; }
+
+role_font() { sed -n "s/^$1=//p" "$ROLES" 2>/dev/null | head -n 1; }
+
+roles_set() { # <role> <id or empty>
+  touch "$ROLES"
+  grep -v "^$1=" "$ROLES" > "$ROLES.tmp" 2>/dev/null
+  [ -n "$2" ] && printf '%s=%s\n' "$1" "$2" >> "$ROLES.tmp"
+  sort "$ROLES.tmp" > "$ROLES"
+  rm -f "$ROLES.tmp"
+  [ -s "$ROLES" ] || rm -f "$ROLES"
+}
+
+used_fonts() { sed -n 's/^[a-z]*=//p' "$ROLES" 2>/dev/null | sort -u; }
+
+roles_pending() {
+  [ -s "$ROLES" ] || [ -s "$BOOTED" ] || return 1
+  ! cmp -s "$ROLES" "$BOOTED" 2>/dev/null
+}
+
+font_name() { cat "$LIB/$1/name.txt" 2>/dev/null || echo "$1"; }
+
+ensure_active() { # <id>: fresh copy of a library font in ACTIVE/<id>
+  id=${1:?}
+  rm -rf "${ACTIVE:?}/$id.new"
+  mkdir -p "$ACTIVE/$id.new"
+  for f in $(font_files "$LIB/$id"); do cp "$LIB/$id/$f" "$ACTIVE/$id.new/$f"; done
+  set_ctx "$ACTIVE/$id.new"
+  rm -rf "${ACTIVE:?}/$id"
+  mv "$ACTIVE/$id.new" "$ACTIVE/$id"
+}
+
+gc_active() { # remove copies of fonts no area uses any more
+  used=" $(used_fonts | tr '\n' ' ') "
+  for d in "${ACTIVE:?}"/*; do
+    [ -e "$d" ] || continue
+    case "$used" in *" ${d##*/} "*) ;; *) rm -rf "$d" ;; esac
+  done
+}
+
+migrate_state() { # v1.x kept one font in active/ and its id in active.name
+  [ -f "$OLD_STATE" ] || return 0
+  old=$(cat "$OLD_STATE" 2>/dev/null)
+  booted_old=$(cat "$DATA/booted.name" 2>/dev/null)
+  rm -rf "${ACTIVE:?}"
+  mkdir -p "$ACTIVE"
+  rm -f "$ROLES" "$BOOTED"
+  if [ -n "$old" ] && [ -d "$LIB/$old" ]; then
+    ensure_active "$old"
+    roles_set all "$old"
+    [ "$booted_old" = "$old" ] && cp "$ROLES" "$BOOTED"
+  fi
+  rm -f "$OLD_STATE" "$DATA/booted.name"
 }
 
 # ---------------------------------------------------------------- networking
@@ -256,33 +349,84 @@ style_list() {
     printf "%s\t%d\t%d\t%d\n", $1, w, i, v }'
 }
 
-plan() { # prints "source<TAB>target" for every target
-  [ -d "$ACTIVE" ] || return 0
+plan() { # prints "source<TAB>target<TAB>role" for every target that gets a font
+  [ -s "$ROLES" ] || return 0
   mkdir -p "$TMPD"
-  style_list "$ACTIVE" > "$TMPD/src.list"
-  [ -s "$TMPD/src.list" ] || return 0
-  list_targets > "$TMPD/tgt.list"
+  pt=$TMPD/plan.$$
+  : > "$pt.src"
+  for id in $(used_fonts); do
+    style_list "$ACTIVE/$id" | sed "s|^|$id$TAB|" >> "$pt.src"
+  done
+  list_targets > "$pt.tgt"
   # A variable font covers every weight, so it is a good (not perfect) match for any target.
-  xawk -v A="$ACTIVE" "$AWK_STYLE"'
-    FNR==NR { split($0, c, "\t"); n++; s[n]=c[1]; sw[n]=c[2]; si[n]=c[3]; sv[n]=c[4]; next }
-    { b=$0; sub(/.*\//,"",b); w=wt(b); i=it(b); best=0; bs=1e9
-      for (k=1; k<=n; k++) { sc=(sv[k] ? (d(sw[k],w) ? 50 : 0) : d(sw[k],w)) + (si[k]!=i ? 1000 : 0); if (sc<bs) { bs=sc; best=k } }
-      if (best) print A "/" s[best] "\t" $0 }' "$TMPD/src.list" "$TMPD/tgt.list"
+  xawk -v A="$ACTIVE" -v RF="$ROLES" -v SF="$pt.src" "$AWK_STYLE$AWK_ROLE"'
+    FILENAME == RF { p = index($0, "="); if (p) R[substr($0, 1, p - 1)] = substr($0, p + 1); next }
+    FILENAME == SF { split($0, c, "\t"); n++; f[n]=c[1]; s[n]=c[2]; sw[n]=c[3]; si[n]=c[4]; sv[n]=c[5]; next }
+    { b=$0; sub(/.*\//,"",b); r=role(b)
+      id = ((r in R) && R[r] != "") ? R[r] : R["all"]
+      if (id == "") next
+      w=wt(b); i=it(b); best=0; bs=1e9
+      for (k=1; k<=n; k++) { if (f[k] != id) continue
+        sc=(sv[k] ? (d(sw[k],w) ? 50 : 0) : d(sw[k],w)) + (si[k]!=i ? 1000 : 0); if (sc<bs) { bs=sc; best=k } }
+      if (best) print A "/" id "/" s[best] "\t" $0 "\t" r }' "$ROLES" "$pt.src" "$pt.tgt"
+  rm -f "$pt.src" "$pt.tgt"
+}
+
+# Writes the replacement files into the module's own system/ tree, so Magisk /
+# KernelSU / APatch mount them together with all other modules. Without this,
+# another module that touches /system or /product can hide our bind mounts.
+sync_tree() {
+  tree=${MODDIR:?}/system
+  rm -rf "$tree"
+  [ -s "$ROLES" ] || return 0
+  plan | while IFS="$TAB" read -r src tgt role; do
+    case "$tgt" in
+      /system/*) rel=${tgt#/system/} ;;
+      /product/*|/system_ext/*|/vendor/*|/odm/*) rel=${tgt#/} ;;
+      *) continue ;;   # e.g. /my_product: bind mount only
+    esac
+    dst=$tree/$rel
+    mkdir -p "${dst%/*}"
+    ln "$src" "$dst" 2>/dev/null || cp "$src" "$dst"
+  done
+  if [ -d "$tree" ]; then
+    find "$tree" -type d -exec chmod 0755 {} + 2>/dev/null
+    set_ctx "$tree"
+  fi
+}
+
+bind_mounts() { # [check]: bind-mount every planned file (with "check": only files not replaced yet)
+  ok=0; fail=0; skip=0
+  plan > "$TMPD/mounts.list"
+  while IFS="$TAB" read -r src tgt role; do
+    if [ -n "$1" ] && cmp -s "$src" "$tgt" 2>/dev/null; then skip=$((skip + 1)); continue; fi
+    if mount -o bind "$src" "$tgt" 2>/dev/null; then ok=$((ok + 1)); else fail=$((fail + 1)); log "mount failed: $tgt"; fi
+  done < "$TMPD/mounts.list"
+  rm -f "$TMPD/mounts.list"
+  echo "$ok mounted, $skip already replaced, $fail failed"
 }
 
 # ---------------------------------------------------------------- commands
 
 cmd_status() {
-  active=$(cat "$STATE" 2>/dev/null)
-  booted=$(cat "$BOOTED" 2>/dev/null)
-  aname=; [ -n "$active" ] && aname=$(cat "$LIB/$active/name.txt" 2>/dev/null || echo "$active")
-  bname=; [ -n "$booted" ] && bname=$(cat "$LIB/$booted/name.txt" 2>/dev/null || echo "$booted")
-  pending=false; [ "$active" != "$booted" ] && pending=true
-  ntg=$(list_targets | wc -l | tr -d ' ')
-  printf '{"ok":true,"active":"%s","activeName":"%s","booted":"%s","bootedName":"%s","pending":%s,"root":"%s","android":"%s","sdk":"%s","device":"%s","model":"%s","http":"%s","targets":%s,"version":"%s"}\n' \
-    "$(jstr "$active")" "$(jstr "$aname")" "$(jstr "$booted")" "$(jstr "$bname")" "$pending" "$(root_impl)" \
+  pending=false; roles_pending && pending=true
+  list_targets > "$TMPD/status.$$"
+  counts=$(xawk "$AWK_ROLE"'{ b=$0; sub(/.*\//,"",b); c[role(b)]++; n++ } END { printf "all=%d clock=%d ui=%d text=%d apps=%d", n, c["clock"], c["ui"], c["text"], c["apps"] }' "$TMPD/status.$$")
+  rm -f "$TMPD/status.$$"
+  roles_json=
+  for r in $ROLE_IDS; do
+    id=$(role_font "$r")
+    bid=$(sed -n "s/^$r=//p" "$BOOTED" 2>/dev/null | head -n 1)
+    n=$(printf '%s' "$counts" | tr ' ' '\n' | sed -n "s/^$r=//p")
+    name=; [ -n "$id" ] && name=$(font_name "$id")
+    bname=; [ -n "$bid" ] && bname=$(font_name "$bid")
+    roles_json="$roles_json{\"id\":\"$r\",\"label\":\"$(role_label "$r")\",\"desc\":\"$(jstr "$(role_desc "$r")")\",\"font\":\"$(jstr "$id")\",\"fontName\":\"$(jstr "$name")\",\"booted\":\"$(jstr "$bid")\",\"bootedName\":\"$(jstr "$bname")\",\"targets\":${n:-0}},"
+  done
+  printf '{"ok":true,"pending":%s,"roles":[%s],"root":"%s","android":"%s","sdk":"%s","device":"%s","model":"%s","http":"%s","version":"%s"}\n' \
+    "$pending" "${roles_json%,}" "$(root_impl)" \
     "$(jstr "$(getprop ro.build.version.release)")" "$(jstr "$(getprop ro.build.version.sdk)")" \
-    "$(jstr "$(getprop ro.product.device)")" "$(jstr "$(getprop ro.product.model)")" "$(http_client)" "${ntg:-0}" "$(jstr "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)")"
+    "$(jstr "$(getprop ro.product.device)")" "$(jstr "$(getprop ro.product.model)")" "$(http_client)" \
+    "$(jstr "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)")"
 }
 
 cmd_targets() {
@@ -295,14 +439,14 @@ cmd_targets() {
 cmd_plan() {
   printf '['
   sep=
-  plan | while IFS="$TAB" read -r src tgt; do
-    printf '%s{"source":"%s","target":"%s"}' "$sep" "$(jstr "${src##*/}")" "$(jstr "$tgt")"; sep=,
+  plan | while IFS="$TAB" read -r src tgt role; do
+    f=${src#"$ACTIVE"/}
+    printf '%s{"font":"%s","source":"%s","target":"%s","role":"%s"}' "$sep" "$(jstr "${f%%/*}")" "$(jstr "${src##*/}")" "$(jstr "$tgt")" "$role"; sep=,
   done
   printf ']\n'
 }
 
 cmd_library() {
-  active=$(cat "$STATE" 2>/dev/null)
   printf '['
   sep=
   for d in "$LIB"/*/; do
@@ -310,8 +454,8 @@ cmd_library() {
     id=${d%/}; id=${id##*/}
     name=$(cat "$d/name.txt" 2>/dev/null || echo "$id")
     files=$(font_files "$d" | while read -r f; do printf '"%s",' "$(jstr "$f")"; done)
-    isact=false; [ "$id" = "$active" ] && isact=true
-    printf '%s{"id":"%s","name":"%s","active":%s,"files":[%s]}' "$sep" "$(jstr "$id")" "$(jstr "$name")" "$isact" "${files%,}"
+    roles=$(grep "=$id\$" "$ROLES" 2>/dev/null | cut -d= -f1 | while read -r r; do printf '"%s",' "$r"; done)
+    printf '%s{"id":"%s","name":"%s","roles":[%s],"files":[%s]}' "$sep" "$(jstr "$id")" "$(jstr "$name")" "${roles%,}" "${files%,}"
     sep=,
   done
   printf ']\n'
@@ -342,11 +486,11 @@ cmd_downloads() {
 
 collect_fonts() { # <file.zip|ttf|otf> <destdir>: extract the usable fonts into destdir
   work=$TMPD/extract.$$
-  rm -rf "$work" "$2"; mkdir -p "$work/x" "$2"
+  rm -rf "${work:?}" "${2:?}"; mkdir -p "$work/x" "$2"
   case "$(lower "$1")" in
-    *.zip) xunzip "$1" "$work/x" || { rm -rf "$work" "$2"; die "Could not extract the zip file"; } ;;
+    *.zip) xunzip "$1" "$work/x" || { rm -rf "${work:?}" "${2:?}"; die "Could not extract the zip file"; } ;;
     *.ttf|*.otf) cp "$1" "$work/x/" ;;
-    *) rm -rf "$work" "$2"; die "Unsupported file (use .zip, .ttf or .otf)" ;;
+    *) rm -rf "${work:?}" "${2:?}"; die "Unsupported file (use .zip, .ttf or .otf)" ;;
   esac
   find "$work/x" -type f 2>/dev/null | while read -r f; do
     case "$f" in */__MACOSX/*) continue ;; esac
@@ -359,7 +503,7 @@ collect_fonts() { # <file.zip|ttf|otf> <destdir>: extract the usable fonts into 
   for o in "$2"/*.otf; do
     [ -f "$o" ] && [ -f "${o%.otf}.ttf" ] && rm -f "$o"
   done
-  rm -rf "$work"
+  rm -rf "${work:?}"
 }
 
 cmd_import() { # <file.zip|ttf|otf> [display name]
@@ -373,7 +517,7 @@ cmd_import() { # <file.zip|ttf|otf> [display name]
   n=$(font_files "$dest.new" | wc -l | tr -d ' ')
   if [ "$n" = 0 ]; then rm -rf "$dest.new"; die "No usable .ttf/.otf font found in $base"; fi
   printf '%s' "$name" > "$dest.new/name.txt"
-  rm -rf "$dest"; mv "$dest.new" "$dest"
+  rm -rf "${dest:?}"; mv "$dest.new" "$dest"
   log "imported '$name' ($n files) from $src"
   printf '{"ok":true,"id":"%s","name":"%s","files":%s}\n' "$(jstr "$id")" "$(jstr "$name")" "$n"
 }
@@ -425,7 +569,7 @@ cmd_inspect() { # lib <id> | dafont <slug> | file <path>   [max bytes of font da
   esac
   mkdir -p "$work"
   style_list "$d" | sort -t "$TAB" -k3,3n -k2,2n > "$work/list"
-  [ -s "$work/list" ] || { rm -rf "$work"; die "No usable .ttf/.otf font found"; }
+  [ -s "$work/list" ] || { rm -rf "${work:?}"; die "No usable .ttf/.otf font found"; }
   printf '{"ok":true,"files":['
   sep=
   while IFS="$TAB" read -r f w i v; do
@@ -441,7 +585,7 @@ cmd_inspect() { # lib <id> | dafont <slug> | file <path>   [max bytes of font da
     sep=,
   done < "$work/list"
   printf ']}\n'
-  rm -rf "$work"
+  rm -rf "${work:?}"
 }
 
 # Lists one page of Dafont fonts.
@@ -519,7 +663,7 @@ high_bytes() { # the 128 bytes 0x80..0xFF, in order
 
 # Deletes every temporary file (preview downloads, extracted fonts, scratch lists).
 cmd_cleanup() {
-  rm -rf "$CACHE" "$TMPD"
+  rm -rf "${CACHE:?}" "${TMPD:?}"
   mkdir -p "$TMPD"
   echo '{"ok":true}'
 }
@@ -552,31 +696,42 @@ cmd_config_set() { # <key> <value>
   echo '{"ok":true}'
 }
 
-cmd_apply() { # <library id>
-  id=$1
+cmd_apply() { # <library id> [role, default: all]
+  id=$1; role=${2:-all}
+  valid_role "$role" || die "Unknown area: $role"
+  case "$id" in ''|*/*|.|..) die "Invalid id" ;; esac
   d=$LIB/$id
-  [ -n "$id" ] && [ -d "$d" ] || die "Font '$id' is not in the library"
+  [ -d "$d" ] || die "Font '$id' is not in the library"
   [ -n "$(font_files "$d")" ] || die "Font '$id' has no font files"
-  rm -rf "$ACTIVE.new"; mkdir -p "$ACTIVE.new"
-  for f in $(font_files "$d"); do cp "$d/$f" "$ACTIVE.new/$f"; done
-  set_ctx "$ACTIVE.new"
-  rm -rf "$ACTIVE"; mv "$ACTIVE.new" "$ACTIVE"
-  printf '%s' "$id" > "$STATE"
+  ensure_active "$id"
+  roles_set "$role" "$id"
+  gc_active
+  sync_tree
   echo 0 > "$BOOTCOUNT"
   update_desc
-  log "applied '$id'"
-  n=$(plan | wc -l | tr -d ' ')
-  printf '{"ok":true,"id":"%s","targets":%s,"reboot":true}\n' "$(jstr "$id")" "${n:-0}"
+  log "applied '$id' to $role"
+  n=$(plan | grep -c "^$ACTIVE/$id/")
+  printf '{"ok":true,"id":"%s","role":"%s","targets":%s,"reboot":true}\n' "$(jstr "$id")" "$role" "${n:-0}"
+}
+
+cmd_unset() { # <role>: the area goes back to following "Everywhere" (or the stock font for "all")
+  valid_role "$1" || die "Unknown area: $1"
+  roles_set "$1" ""
+  gc_active
+  sync_tree
+  update_desc
+  log "cleared font for $1"
+  echo '{"ok":true,"reboot":true}'
 }
 
 do_reset() {
-  rm -rf "$ACTIVE" "$ACTIVE.new"
-  : > "$STATE"
+  rm -rf "${ACTIVE:?}" "${MODDIR:?}/system"
+  rm -f "$ROLES"
+  mkdir -p "$ACTIVE"
   echo 0 > "$BOOTCOUNT"
 }
 
 cmd_reset() {
-  mkdir -p "$DATA"
   do_reset
   update_desc
   log "reset to stock font"
@@ -586,7 +741,7 @@ cmd_reset() {
 cmd_delete() { # <library id>
   id=$1
   case "$id" in ''|*/*|.|..) die "Invalid id" ;; esac
-  [ "$id" = "$(cat "$STATE" 2>/dev/null)" ] && die "This font is in use. Reset or pick another font first."
+  grep -q "=$id\$" "$ROLES" 2>/dev/null && die "This font is in use. Pick another font for that area or reset first."
   rm -rf "${LIB:?}/$id"
   echo '{"ok":true}'
 }
@@ -609,48 +764,94 @@ cmd_log() {
   printf '"}\n'
 }
 
-# Called from post-fs-data.sh, before zygote starts.
+# Font check: every font file on the device, whether PixelFont targets it, and
+# whether the replacement is really live right now. Runs in init's mount
+# namespace when possible, so it sees exactly what apps see.
+cmd_check() {
+  if [ -z "$PF_INNER" ] && [ "$(readlink /proc/self/ns/mnt 2>/dev/null)" != "$(readlink /proc/1/ns/mnt 2>/dev/null)" ]; then
+    for ns in nsenter "$BB nsenter"; do
+      # shellcheck disable=SC2086
+      out=$(PF_INNER=1 $ns -t 1 -m -- sh "$0" check 2>/dev/null) && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+    done
+  fi
+  ns_note=app
+  [ "$(readlink /proc/self/ns/mnt 2>/dev/null)" = "$(readlink /proc/1/ns/mnt 2>/dev/null)" ] && ns_note=global
+  ck=$TMPD/check.$$
+  plan > "$ck.plan"
+  list_targets > "$ck.tgt"
+  {
+    for d in $FONT_DIRS; do
+      for b in $(font_files "$d"); do readlink -f "$d/$b" 2>/dev/null || echo "$d/$b"; done
+    done
+    find /data/fonts/files -type f \( -name '*.ttf' -o -name '*.otf' \) 2>/dev/null
+  } | sort -u > "$ck.all"
+  # path<TAB>role-if-targeted<TAB>planned source
+  xawk -v PF="$ck.plan" -v TF="$ck.tgt" "$AWK_ROLE"'
+    FILENAME == PF { split($0, c, "\t"); src[c[2]] = c[1]; next }
+    FILENAME == TF { tg[$0] = 1; next }
+    { b = $0; sub(/.*\//, "", b); print $0 "\t" (($0 in tg) ? role(b) : "") "\t" src[$0] }' "$ck.plan" "$ck.tgt" "$ck.all" > "$ck.rows"
+  printf '{"ok":true,"namespace":"%s","mounts":%s,"files":[' "$ns_note" "$(grep -c ' /[a-z_/]*fonts/' /proc/self/mounts 2>/dev/null || echo 0)"
+  sep=
+  while IFS="$TAB" read -r f role src; do
+    if [ -n "$src" ]; then
+      if cmp -s "$src" "$f" 2>/dev/null; then st=replaced; else st=not_replaced; fi
+    elif [ -n "$role" ]; then st=stock
+    else st=untouched; fi
+    printf '%s{"path":"%s","role":"%s","status":"%s","source":"%s"}' "$sep" "$(jstr "$f")" "$role" "$st" "$(jstr "${src##*/}")"
+    sep=,
+  done < "$ck.rows"
+  printf ']}\n'
+  rm -f "$ck.plan" "$ck.tgt" "$ck.all" "$ck.rows"
+}
+
+# Called from post-fs-data.sh: before zygote starts and before the root manager
+# mounts module files.
 cmd_boot_mount() {
-  mkdir -p "$DATA"
   c=$(cat "$BOOTCOUNT" 2>/dev/null); case "$c" in ''|*[!0-9]*) c=0 ;; esac
   if [ "$c" -ge "$BOOT_GUARD" ]; then
     log "boot guard: $c boots did not complete, reverting to the stock font"
     do_reset
-    : > "$BOOTED"
+    rm -f "$BOOTED"
     update_desc
     return 0
   fi
-  if [ ! -s "$STATE" ] || [ -z "$(font_files "$ACTIVE")" ]; then
-    : > "$BOOTED"; echo 0 > "$BOOTCOUNT"
+  if [ ! -s "$ROLES" ]; then
+    rm -rf "${MODDIR:?}/system"
+    rm -f "$BOOTED"
+    echo 0 > "$BOOTCOUNT"
     update_desc
     return 0
   fi
   echo $((c + 1)) > "$BOOTCOUNT"
   chcon -R "$FONT_CTX" "$ACTIVE" 2>/dev/null
-  ok=0; fail=0
-  plan > "$TMPD/mounts.list"
-  while IFS="$TAB" read -r src tgt; do
-    if mount -o bind "$src" "$tgt" 2>/dev/null; then ok=$((ok + 1)); else fail=$((fail + 1)); log "mount failed: $tgt"; fi
-  done < "$TMPD/mounts.list"
-  cp "$STATE" "$BOOTED"
-  log "boot: mounted $(cat "$STATE") over $ok font files ($fail failed)"
+  sync_tree
+  log "boot: $(tr '\n' ' ' < "$ROLES")- $(bind_mounts)"
+  cp "$ROLES" "$BOOTED"
   update_desc
+}
+
+# Called from post-mount.sh (KernelSU / APatch) after all modules are mounted:
+# re-mount anything another module's overlay hid.
+cmd_boot_remount() {
+  [ -s "$ROLES" ] || return 0
+  log "post-mount: $(bind_mounts check)"
 }
 
 # Called from service.sh once boot has completed.
 cmd_boot_done() {
   echo 0 > "$BOOTCOUNT"
-  rm -rf "$TMPD" "$CACHE" 2>/dev/null
+  rm -rf "${TMPD:?}" "${CACHE:?}" 2>/dev/null
   update_desc
 }
 
 usage() {
   cat <<'EOF'
-{"ok":true,"usage":"pixelfont.sh status | library | downloads | targets | plan | browse top|new|bitmap|theme <cat>|search <query> [page] | cleanup | storage | config | config-set <key> <value> | download <dafont_id> [name] | import <file> [name] | apply <id> | reset | delete <id> | inspect lib <id>|dafont <slug>|file <path> | open <https-url> | reboot | log"}
+{"ok":true,"usage":"pixelfont.sh status | library | downloads | targets | plan | browse top|new|bitmap|theme <cat>|search <query> [page] | cleanup | storage | config | config-set <key> <value> | download <dafont_id> [name] | import <file> [name] | apply <id> [all|clock|ui|text|apps] | unset <area> | check | reset | delete <id> | inspect lib <id>|dafont <slug>|file <path> | open <https-url> | reboot | log"}
 EOF
 }
 
-mkdir -p "$DATA" "$LIB" "$TMPD"
+mkdir -p "$DATA" "$LIB" "$TMPD" "$ACTIVE"
+migrate_state
 cmd=$1; [ $# -gt 0 ] && shift
 case "$cmd" in
   status) cmd_status ;;
@@ -667,6 +868,8 @@ case "$cmd" in
   download) cmd_download "$@" ;;
   import|install) cmd_import "$@" ;;
   apply|set) cmd_apply "$@" ;;
+  unset) cmd_unset "$@" ;;
+  check) cmd_check ;;
   reset) cmd_reset ;;
   delete|remove) cmd_delete "$@" ;;
   inspect|preview) cmd_inspect "$@" ;;
@@ -674,6 +877,7 @@ case "$cmd" in
   reboot) cmd_reboot ;;
   log) cmd_log ;;
   boot-mount) cmd_boot_mount ;;
+  boot-remount) cmd_boot_remount ;;
   boot-done) cmd_boot_done ;;
   *) usage ;;
 esac

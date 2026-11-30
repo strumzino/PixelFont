@@ -27,6 +27,7 @@
       <div class="label">System font</div>
       <div class="current" id="currentFont">…</div>
       <div class="hint" id="statusHint"></div>
+      <div class="areas" id="areas"></div>
       <div class="pending hidden" id="pendingBox">
         <span>Reboot to apply the change.</span>
         <button class="btn primary" id="rebootBtn">Reboot now</button>
@@ -128,11 +129,14 @@
 
       <section class="set-group">
         <h3>Advanced</h3>
-        <details>
-          <summary>Which system files get replaced?</summary>
-          <p class="note">Your font is bind-mounted over these files at boot. Nothing in <code>/system</code> is changed.</p>
-          <pre id="targets" class="mono">…</pre>
-        </details>
+        <div class="check-head">
+          <div>
+            <b>Font check</b>
+            <small>Shows every font file on this phone and whether your font is really in use for it right now.</small>
+          </div>
+          <button class="btn tonal small" id="runCheck">Run</button>
+        </div>
+        <div id="checkOut" class="hidden"></div>
         <details>
           <summary>Log</summary>
           <pre id="log" class="mono">…</pre>
@@ -151,6 +155,14 @@
       </section>
     </div>
   </aside>
+
+  <!-- Area picker -->
+  <div class="sheet-backdrop hidden" id="areaBackdrop"></div>
+  <div class="dialog hidden" id="areaDialog" role="dialog" aria-modal="true" aria-labelledby="areaTitle">
+    <h2 id="areaTitle">Use this font for…</h2>
+    <div id="areaList" class="area-list"></div>
+    <button class="btn block" id="areaCancel">Cancel</button>
+  </div>
 
   <div class="overlay hidden" id="busy"><div class="spinner"></div><div id="busyText">Working…</div></div>
   <div class="toast hidden" id="toast"></div>
