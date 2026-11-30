@@ -1,7 +1,7 @@
 id=pixelfont
 name=PixelFont
-version=v1.4.3
-versionCode=143
+version=v1.0.0
+versionCode=100
 author=strumzino
 description=⚠ Disable Umount modules for SystemUI, Pixel Launcher and Settings - or fonts will not apply correctly. Pick any font from Dafont in the WebUI. Status: stock font.
 updateJson=https://raw.githubusercontent.com/strumzino/PixelFont/main/update.json
