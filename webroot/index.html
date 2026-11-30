@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PixelFont</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>PixelFont</h1>
+      <p class="sub" id="device">Loading…</p>
+    </div>
+  </header>
+
+  <main>
+    <!-- Current state -->
+    <section class="card status" id="statusCard">
+      <div class="status-row">
+        <div>
+          <div class="label">System font</div>
+          <div class="current" id="currentFont">…</div>
+          <div class="hint" id="statusHint"></div>
+        </div>
+      </div>
+      <div class="pending hidden" id="pendingBox">
+        <span>Reboot to apply the change.</span>
+        <button class="btn primary" id="rebootBtn">Reboot now</button>
+      </div>
+      <button class="btn danger block" id="resetBtn">Reset to default font</button>
+    </section>
+
+    <!-- Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="dafont" role="tab">Dafont</button>
+      <button class="tab" data-tab="downloads" role="tab">Downloads</button>
+      <button class="tab" data-tab="library" role="tab">My fonts</button>
+    </nav>
+
+    <!-- Dafont -->
+    <section class="panel" id="tab-dafont">
+      <div class="card">
+        <form id="searchForm" class="search">
+          <input id="searchInput" type="search" placeholder="Search Dafont (e.g. pixel, retro, handwriting)" autocomplete="off" enterkeyhint="search">
+          <button class="btn primary" type="submit">Search</button>
+        </form>
+        <div class="row gap">
+          <button class="btn tonal" id="openDafont">Browse dafont.com</button>
+          <input id="sampleInput" class="sample-input" type="text" value="The quick brown fox" aria-label="Preview text">
+        </div>
+        <details class="paste">
+          <summary>Have a Dafont link?</summary>
+          <form id="linkForm" class="search">
+            <input id="linkInput" type="url" placeholder="https://www.dafont.com/some-font.font" autocomplete="off">
+            <button class="btn tonal" type="submit">Get font</button>
+          </form>
+        </details>
+      </div>
+      <div id="results" class="list"></div>
+      <button class="btn tonal block hidden" id="moreBtn">More results</button>
+      <p class="note" id="netNote"></p>
+    </section>
+
+    <!-- Downloads -->
+    <section class="panel hidden" id="tab-downloads">
+      <div class="card">
+        <p class="note">Fonts you downloaded with your browser (from Dafont or anywhere else) show up here. Supports <b>.zip</b>, <b>.ttf</b> and <b>.otf</b>.</p>
+        <button class="btn tonal" id="refreshDl">Refresh</button>
+      </div>
+      <div id="downloads" class="list"></div>
+    </section>
+
+    <!-- Library -->
+    <section class="panel hidden" id="tab-library">
+      <div id="library" class="list"></div>
+      <details class="card">
+        <summary>Which files get replaced?</summary>
+        <p class="note">PixelFont bind-mounts your font over these system font files at boot. Nothing in <code>/system</code> is changed.</p>
+        <pre id="targets" class="mono">…</pre>
+      </details>
+      <details class="card">
+        <summary>Log</summary>
+        <pre id="log" class="mono">…</pre>
+      </details>
+    </section>
+  </main>
+
+  <div class="overlay hidden" id="busy"><div class="spinner"></div><div id="busyText">Working…</div></div>
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
