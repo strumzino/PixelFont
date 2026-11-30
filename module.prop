@@ -1,7 +1,7 @@
 id=pixelfont
 name=PixelFont
-version=v1.4.1
-versionCode=141
+version=v1.4.2
+versionCode=142
 author=strumzino
 description=Pick any font from Dafont and make it your system font. Open the WebUI to choose a font. Status: stock font.
 updateJson=https://raw.githubusercontent.com/strumzino/PixelFont/main/update.json

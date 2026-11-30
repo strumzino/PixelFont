@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.4.2
+- **Font check now looks from inside System UI, the launcher and Settings:** which font files each app sees (yours or stock) and which font files it has loaded. If your root manager hides module files from those apps (KernelSU "Umount modules", Magisk DenyList, APatch exclusions), the check says so and shows how to fix it.
+- The Google Fonts used by the Pixel lock-screen clock styles (Lato, Rubik, Barlow, Fraunces…) now belong to the **Clock** area instead of **Apps**.
+
 ## v1.4.1
 - Browse now shows one page at a time with **page arrows at the bottom** (first ‹ previous · page X / Y · next › last), instead of endless scrolling. Changing page jumps back to the top of the list.
 

@@ -270,3 +270,15 @@ summary { cursor: pointer; font-weight: 600; }
 .pg-btn:not(:disabled):active { transform: scale(.94); }
 .pg-btn:disabled { opacity: .35; cursor: default; }
 .pg-label { min-width: 72px; text-align: center; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* font check: per-app view */
+.warn-box { background: var(--danger-bg); color: var(--text); border: 1px solid var(--danger); border-radius: 12px; padding: 12px; margin-bottom: 10px; font-size: 13px; }
+.warn-box b { color: var(--danger); font-size: 14px; }
+.warn-box p { margin: 6px 0; }
+.warn-box ol { margin: 6px 0 0; padding-left: 20px; }
+.warn-box li { margin: 3px 0; }
+.proc-list { border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; }
+.proc-title { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.proc { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 3px 0; }
+.proc.ok b { color: var(--primary); }
+.proc.bad b { color: var(--danger); }

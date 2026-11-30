@@ -129,6 +129,7 @@ ROLE_IDS="all clock ui text apps"
 AWK_ROLE='
 function role(b) {
   if (b ~ /[Cc]lock/) return "clock"
+  if (b ~ /^(ArbutusSlab|Barlow|BigShoulders|Fraunces|Karla|Lato|Lustria|Rubik|ZillaSlab)/) return "clock"
   if (b ~ /^GoogleSansText/) return "text"
   if (b ~ /^GoogleSans/) return "ui"
   return "apps" }
@@ -424,7 +425,7 @@ cmd_status() {
       split("all clock ui text apps", ids, " ")
       L["all"] = "Everywhere"; L["clock"] = "Clock"; L["ui"] = "System UI"; L["text"] = "System UI text"; L["apps"] = "Apps"
       D["all"] = "Every replaced font, except areas below that have their own font"
-      D["clock"] = "Clock fonts, such as the lock screen clock (Google Sans Clock)"
+      D["clock"] = "Lock screen clock and the clock styles in Wallpaper & style (Google Sans Clock and others)"
       D["ui"] = "Status bar, quick settings, notification and Settings headings (Google Sans)"
       D["text"] = "Smaller text in quick settings, notifications and system apps (Google Sans Text)"
       D["apps"] = "Text in most apps and anything else that uses the default font (Roboto or your phone\047s own font)"
@@ -845,6 +846,30 @@ cmd_check() {
     FILENAME == PF { split($0, c, "\t"); src[c[2]] = c[1]; next }
     FILENAME == TF { tg[$0] = 1; next }
     { b = $0; sub(/.*\//, "", b); print $0 "\t" (($0 in tg) ? role(b) : "") "\t" src[$0] }' "$ck.plan" "$ck.tgt" "$ck.all" > "$ck.rows"
+  # What the apps that draw the clock, quick settings and app names really see.
+  # Module mounts can be removed inside app processes (e.g. KernelSU "Umount
+  # modules"), and fonts that are not preloaded are opened later by each app.
+  procs=
+  : > "$ck.procdiag"
+  for pkg in com.android.systemui com.google.android.apps.nexuslauncher com.android.launcher3 com.android.settings; do
+    pid=$(pidof "$pkg" 2>/dev/null | cut -d' ' -f1)
+    [ -n "$pid" ] && [ -d "/proc/$pid/root" ] || continue
+    yours=0; stock=0
+    : > "$ck.stock"
+    while IFS="$TAB" read -r src tgt role; do
+      if cmp -s "$src" "/proc/$pid/root$tgt" 2>/dev/null; then yours=$((yours + 1)); else stock=$((stock + 1)); echo "  stock: $tgt" >> "$ck.stock"; fi
+    done < "$ck.plan"
+    pm=$(grep -c '/fonts/' "/proc/$pid/mountinfo" 2>/dev/null); pm=${pm:-0}
+    {
+      echo "== $pkg (pid $pid): $yours files show your font, $stock show stock, $pm font mounts visible"
+      head -n 20 "$ck.stock"
+      echo "  font files loaded:"
+      grep -oE '/[^ ]+\.(ttf|otf|ttc)' "/proc/$pid/maps" 2>/dev/null | sort -u | head -n 25 | sed 's/^/    /'
+      grep -oE '/[^ ]+\.apk' "/proc/$pid/maps" 2>/dev/null | sort -u | head -n 8 | sed 's/^/    apk: /'
+    } >> "$ck.procdiag"
+    procs="$procs{\"pkg\":\"$pkg\",\"yours\":$yours,\"stock\":$stock,\"mounts\":$pm},"
+  done
+
   # Raw details for troubleshooting (shown in the copied report)
   {
     echo "fingerprint: $(getprop ro.build.fingerprint)"
@@ -860,10 +885,11 @@ cmd_check() {
     grep -E ' /[^ ]*fonts' /proc/self/mounts 2>/dev/null | cut -d' ' -f1-3 | head -n 60
     echo "== /data/fonts"
     find /data/fonts -maxdepth 3 2>/dev/null | head -n 40
+    cat "$ck.procdiag" 2>/dev/null
   } > "$ck.diag" 2>/dev/null
   diag=$(sed 's/\\/\\\\/g; s/"/\\"/g' "$ck.diag" | tr -d '\r' | xawk '{ printf "%s\\n", $0 }')
   mc=$(grep -c ' /[a-z_/]*fonts/' /proc/self/mounts 2>/dev/null); mc=${mc:-0}
-  printf '{"ok":true,"namespace":"%s","mounts":%s,"diag":"%s","files":[' "$ns_note" "$mc" "$diag"
+  printf '{"ok":true,"namespace":"%s","mounts":%s,"root":"%s","procs":[%s],"diag":"%s","files":[' "$ns_note" "$mc" "$(root_impl)" "${procs%,}" "$diag"
   sep=
   while IFS="$TAB" read -r f role src; do
     if [ -n "$src" ]; then
@@ -874,7 +900,7 @@ cmd_check() {
     sep=,
   done < "$ck.rows"
   printf ']}\n'
-  rm -f "$ck.plan" "$ck.tgt" "$ck.all" "$ck.rows" "$ck.diag"
+  rm -f "$ck.plan" "$ck.tgt" "$ck.all" "$ck.rows" "$ck.diag" "$ck.procdiag" "$ck.stock"
 }
 
 # Called from post-fs-data.sh: before zygote starts and before the root manager

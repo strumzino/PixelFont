@@ -712,6 +712,44 @@ const CHECK_LABELS = {
 };
 let lastCheck = null;
 
+const APP_NAMES = {
+  'com.android.systemui': 'System UI (status bar, clock, quick settings)',
+  'com.google.android.apps.nexuslauncher': 'Pixel Launcher (app names)',
+  'com.android.launcher3': 'Launcher (app names)',
+  'com.android.settings': 'Settings',
+};
+
+// Root managers can hide module files from normal apps. System UI and the launcher
+// are normal apps, so they may keep the stock font even though the files are replaced.
+function hiddenFromAppsHelp(root) {
+  const steps = {
+    KernelSU: [
+      'KernelSU removes module files from apps that don\'t have root ("Umount modules"). To let these apps see your font:',
+      'Open KernelSU → Superuser → ⋮ → Show system apps.',
+      'Tap System UI → App Profile → Custom → turn off "Umount modules". Do the same for Pixel Launcher (and Settings).',
+      'Or turn off "Umount modules by default" in KernelSU\'s settings.',
+      'Reboot.',
+    ],
+    APatch: [
+      'APatch hides module files from apps you excluded. To let these apps see your font:',
+      'Open APatch → Superuser → show system apps.',
+      'For System UI and Pixel Launcher, turn off "Exclude modifications" (or the umount option).',
+      'Reboot.',
+    ],
+    Magisk: [
+      'Magisk\'s DenyList hides module files from the apps on it. To let these apps see your font:',
+      'Open Magisk → Settings → Configure DenyList (show system apps).',
+      'Make sure System UI and Pixel Launcher are not checked.',
+      'Reboot.',
+    ],
+  }[root] || ['Your root manager seems to hide module files from these apps. Turn that off for System UI and your launcher, then reboot.'];
+  return el('div', { class: 'warn-box' },
+    el('b', {}, 'Some apps can\'t see your font'),
+    el('p', {}, steps[0]),
+    steps.length > 1 ? el('ol', {}, ...steps.slice(1).map((t) => el('li', {}, t))) : null,
+  );
+}
+
 async function runCheck() {
   const out = $('checkOut');
   out.classList.remove('hidden');
@@ -728,7 +766,7 @@ async function runCheck() {
   const bad = count('not_replaced');
   const msg = bad
     ? `${bad} file${bad === 1 ? '' : 's'} should use your font but don't. If you changed fonts since the last boot, reboot first. Otherwise copy this report and share it.`
-    : count('replaced') ? 'Every targeted file is using your font.'
+    : count('replaced') ? ((r.procs || []).some((pr) => pr.stock > 0) ? 'The font files are replaced, but some apps still see the stock files (see above).' : 'Every targeted file is using your font, and the apps checked see it too.')
       : (status && status.pending ? 'Reboot to apply your font, then check again.' : 'No font is applied right now.');
   const show = (f) => f.status !== 'untouched' || $('checkAll')?.checked;
   const list = el('div', { class: 'check-list' });
@@ -739,7 +777,18 @@ async function runCheck() {
       el('span', {}, `${f.path}${f.role ? `  [${f.role}]` : ''}${f.source ? `  ← ${f.source}` : ''}`));
   }));
   const allToggle = el('label', { class: 'switch-row' }, el('span', {}, 'Show all font files'), el('input', { type: 'checkbox', id: 'checkAll' }));
+  const procs = r.procs || [];
+  const blocked = procs.filter((pr) => pr.stock > 0);
+  const procBox = procs.length ? el('div', { class: 'proc-list' },
+    el('div', { class: 'proc-title' }, 'What the apps themselves see'),
+    ...procs.map((pr) => el('div', { class: `proc ${pr.stock ? 'bad' : 'ok'}` },
+      el('span', {}, APP_NAMES[pr.pkg] || pr.pkg),
+      el('b', {}, pr.stock ? `${pr.stock} stock` : 'your font ✓'),
+    )),
+  ) : null;
   out.replaceChildren(
+    blocked.length && !bad ? hiddenFromAppsHelp(r.root) : null,
+    procBox,
     el('div', { class: 'check-sum' },
       el('span', { class: 'pill ok' }, `✓ ${count('replaced')} in use`),
       el('span', { class: `pill${bad ? ' bad' : ''}` }, `✗ ${bad} not applied`),
@@ -760,6 +809,7 @@ function reportText() {
   if (status) lines.push(`Areas: ${status.roles.map((r) => `${r.id}=${r.font || '-'} (boot: ${r.booted || '-'}, ${r.targets} files)`).join('; ')}`);
   if (lastCheck) {
     lines.push(`Check ran in ${lastCheck.namespace} namespace, ${lastCheck.mounts} font mounts`);
+    (lastCheck.procs || []).forEach((pr) => lines.push(`App ${pr.pkg}: ${pr.yours} your font, ${pr.stock} stock, ${pr.mounts} font mounts`));
     lastCheck.files.forEach((f) => lines.push(`${CHECK_LABELS[f.status][0]} ${f.path}${f.role ? ` [${f.role}]` : ''}${f.source ? ` <- ${f.source}` : ''}`));
     if (lastCheck.diag) lines.push('', '--- details ---', lastCheck.diag.trim());
   }
