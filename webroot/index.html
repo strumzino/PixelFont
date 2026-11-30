@@ -4,26 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PixelFont</title>
+  <script>
+    // Apply the saved theme before first paint (no flash). The backend copy wins later.
+    try { var t = localStorage.getItem('pf_theme'); if (t && t !== 'system') document.documentElement.dataset.theme = t; } catch (_) {}
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
-    <div>
+    <div class="top-text">
       <h1>PixelFont</h1>
       <p class="sub" id="device">Loading…</p>
     </div>
+    <button class="icon-btn" id="settingsBtn" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.07.63-.07.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+    </button>
   </header>
 
   <main>
     <!-- Current state -->
-    <section class="card status" id="statusCard">
-      <div class="status-row">
-        <div>
-          <div class="label">System font</div>
-          <div class="current" id="currentFont">…</div>
-          <div class="hint" id="statusHint"></div>
-        </div>
-      </div>
+    <section class="card status">
+      <div class="label">System font</div>
+      <div class="current" id="currentFont">…</div>
+      <div class="hint" id="statusHint"></div>
       <div class="pending hidden" id="pendingBox">
         <span>Reboot to apply the change.</span>
         <button class="btn primary" id="rebootBtn">Reboot now</button>
@@ -31,60 +34,123 @@
       <button class="btn danger block" id="resetBtn">Reset to default font</button>
     </section>
 
-    <!-- Tabs -->
     <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="dafont" role="tab">Dafont</button>
+      <button class="tab active" data-tab="browse" role="tab">Browse</button>
       <button class="tab" data-tab="downloads" role="tab">Downloads</button>
       <button class="tab" data-tab="library" role="tab">My fonts</button>
     </nav>
 
-    <!-- Dafont -->
-    <section class="panel" id="tab-dafont">
-      <div class="card">
+    <!-- Browse Dafont -->
+    <section class="panel" id="tab-browse">
+      <div class="controls">
         <form id="searchForm" class="search">
-          <input id="searchInput" type="search" placeholder="Search Dafont (e.g. pixel, retro, handwriting)" autocomplete="off" enterkeyhint="search">
+          <input id="searchInput" type="search" placeholder="Search Dafont" autocomplete="off" enterkeyhint="search" aria-label="Search Dafont">
           <button class="btn primary" type="submit">Search</button>
         </form>
-        <div class="row gap">
-          <button class="btn tonal" id="openDafont">Browse dafont.com</button>
-          <input id="sampleInput" class="sample-input" type="text" value="The quick brown fox" aria-label="Preview text">
-        </div>
-        <details class="paste">
-          <summary>Have a Dafont link?</summary>
-          <form id="linkForm" class="search">
-            <input id="linkInput" type="url" placeholder="https://www.dafont.com/some-font.font" autocomplete="off">
-            <button class="btn tonal" type="submit">Get font</button>
-          </form>
-        </details>
+        <label class="select-wrap">
+          <span class="select-label">Theme</span>
+          <select id="themeSelect" aria-label="Dafont theme"></select>
+        </label>
+        <div class="list-info" id="listInfo"></div>
       </div>
       <div id="results" class="list"></div>
-      <button class="btn tonal block hidden" id="moreBtn">More results</button>
-      <p class="note" id="netNote"></p>
+      <div id="sentinel" class="sentinel"></div>
+      <div class="loading hidden" id="listLoading"><div class="spinner small"></div>Loading fonts…</div>
     </section>
 
     <!-- Downloads -->
     <section class="panel hidden" id="tab-downloads">
-      <div class="card">
-        <p class="note">Fonts you downloaded with your browser (from Dafont or anywhere else) show up here. Supports <b>.zip</b>, <b>.ttf</b> and <b>.otf</b>.</p>
-        <button class="btn tonal" id="refreshDl">Refresh</button>
-      </div>
+      <p class="note">Font files in your Download folder (<b>.zip</b>, <b>.ttf</b>, <b>.otf</b>).</p>
       <div id="downloads" class="list"></div>
     </section>
 
     <!-- Library -->
     <section class="panel hidden" id="tab-library">
       <div id="library" class="list"></div>
-      <details class="card">
-        <summary>Which files get replaced?</summary>
-        <p class="note">PixelFont bind-mounts your font over these system font files at boot. Nothing in <code>/system</code> is changed.</p>
-        <pre id="targets" class="mono">…</pre>
-      </details>
-      <details class="card">
-        <summary>Log</summary>
-        <pre id="log" class="mono">…</pre>
-      </details>
     </section>
   </main>
+
+  <!-- Settings -->
+  <div class="sheet-backdrop hidden" id="settingsBackdrop"></div>
+  <aside class="sheet hidden" id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <header class="sheet-head">
+      <h2 id="settingsTitle">Settings</h2>
+      <button class="icon-btn" id="settingsClose" aria-label="Close settings">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 1 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4z"/></svg>
+      </button>
+    </header>
+    <div class="sheet-body">
+      <section class="set-group">
+        <h3>Appearance</h3>
+        <div class="theme-grid" id="themeGrid">
+          <button class="theme-opt" data-theme="system"><span class="swatch sw-system"></span>System</button>
+          <button class="theme-opt" data-theme="light"><span class="swatch sw-light"></span>Light</button>
+          <button class="theme-opt" data-theme="dark"><span class="swatch sw-dark"></span>Dark</button>
+          <button class="theme-opt" data-theme="oled"><span class="swatch sw-oled"></span>OLED Dark</button>
+        </div>
+        <p class="note">OLED Dark Mode uses pure black, which switches pixels off on OLED/AMOLED screens.</p>
+      </section>
+
+      <section class="set-group">
+        <h3>Previews</h3>
+        <label class="field">
+          <span>Preview text</span>
+          <input id="sampleInput" type="text" maxlength="80" value="The quick brown fox">
+        </label>
+        <label class="field">
+          <span>Preview size <b id="sizeValue">28</b></span>
+          <input id="sizeInput" type="range" min="18" max="44" step="1" value="28">
+        </label>
+        <label class="switch-row">
+          <span>
+            Live previews
+            <small>Downloads each font as you scroll to render it, including every weight. Turn off to save data; you'll see Dafont's preview images instead.</small>
+          </span>
+          <input type="checkbox" id="liveToggle" checked>
+        </label>
+      </section>
+
+      <section class="set-group">
+        <h3>Storage</h3>
+        <div class="kv"><span>Temporary preview files</span><b id="tempSize">…</b></div>
+        <div class="kv"><span>Saved fonts</span><b id="libSize">…</b></div>
+        <p class="note">Temporary files are deleted automatically whenever you leave the app.</p>
+        <button class="btn tonal" id="clearTemp">Clear temporary files now</button>
+      </section>
+
+      <section class="set-group">
+        <h3>Add from a Dafont link</h3>
+        <form id="linkForm" class="search">
+          <input id="linkInput" type="url" placeholder="https://www.dafont.com/some-font.font" autocomplete="off">
+          <button class="btn tonal" type="submit">Add</button>
+        </form>
+      </section>
+
+      <section class="set-group">
+        <h3>Advanced</h3>
+        <details>
+          <summary>Which system files get replaced?</summary>
+          <p class="note">Your font is bind-mounted over these files at boot. Nothing in <code>/system</code> is changed.</p>
+          <pre id="targets" class="mono">…</pre>
+        </details>
+        <details>
+          <summary>Log</summary>
+          <pre id="log" class="mono">…</pre>
+        </details>
+      </section>
+
+      <section class="set-group">
+        <h3>About</h3>
+        <div class="kv"><span>Version</span><b id="aboutVersion">…</b></div>
+        <div class="kv"><span>Root</span><b id="aboutRoot">…</b></div>
+        <div class="kv"><span>Device</span><b id="aboutDevice">…</b></div>
+        <div class="row-btns">
+          <button class="btn small" id="openDafont">dafont.com</button>
+          <button class="btn small" id="openGithub">GitHub</button>
+        </div>
+      </section>
+    </div>
+  </aside>
 
   <div class="overlay hidden" id="busy"><div class="spinner"></div><div id="busyText">Working…</div></div>
   <div class="toast hidden" id="toast"></div>

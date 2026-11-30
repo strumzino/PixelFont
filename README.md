@@ -6,12 +6,16 @@ Built for the **Pixel 9** (Android 14–16, Google Sans + Roboto). It also works
 
 ## Features
 
-- **Search Dafont inside the app.** Tap *Use as system font* and PixelFont downloads, installs and applies the font.
-- **Browse dafont.com** in your browser instead, or paste a Dafont link.
-- **Downloads tab:** any `.zip`, `.ttf` or `.otf` in your Download folder can be applied in one tap, from Dafont or anywhere else.
-- **My fonts:** a library of fonts you've added.
-- **Preview weights:** on any font (Dafont result, download or saved font), see every weight and italic it includes, each rendered in the real font. A badge says whether the font has several weights or only one.
+- **Browse Dafont inside the app.** It opens on Dafont's **Top** fonts, keeps loading more as you scroll, and has a **Theme** dropdown with every Dafont category (Fancy, Techno, Gothic, Basic, Script, Pixel/bitmap, New fonts, …) plus search.
+- **Live previews with no extra taps.** Each font is rendered in the real font as you scroll: a sample line, plus a chip for every weight and italic it includes. A badge flags single-weight fonts, where bold text will look the same as regular. Previews show the card's own preview text and size.
+- **One tap to apply:** *Use as system font* downloads, installs and applies the font. *Save* adds it to **My fonts**.
+- **Downloads tab:** any `.zip`, `.ttf` or `.otf` in your Download folder, also previewed live.
 - **Reset to default font:** goes back to the stock font.
+- **Settings (cog, top right):**
+  - Appearance: System, Light, Dark or **OLED Dark Mode** (pure black for OLED/AMOLED screens).
+  - Preview text and size, and a switch to turn live previews off to save data.
+  - Storage, add from a Dafont link, which system files get replaced, the log, and an About section.
+- **No leftover files:** preview downloads are temporary. They're deleted whenever you leave the app, again when it starts (in case it was killed), and at every boot.
 - **Weight matching:** if the font ships Bold / Italic / Light files, they're mapped to the matching system weights. Weights are read from the font's own metadata (OS/2 table), with the filename as a fallback. Variable fonts are detected too.
 - **Boot-loop guard:** if the phone fails to finish booting 3 times in a row with a custom font, PixelFont reverts to the stock font automatically.
 
@@ -47,12 +51,15 @@ Everything the WebUI does is available from a root shell:
 
 ```sh
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh status
+su -c sh /data/adb/modules/pixelfont/pixelfont.sh browse top
+su -c sh /data/adb/modules/pixelfont/pixelfont.sh browse theme 501 2   # Basic > Sans serif, page 2
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh search pixel
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh download pixel_operator "Pixel Operator"
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh import /sdcard/Download/myfont.zip
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh inspect dafont pixel_operator   # weights, as JSON
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh apply Pixel_Operator
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh reset
+su -c sh /data/adb/modules/pixelfont/pixelfont.sh cleanup   # delete temporary preview files
 ```
 
 Data lives in `/data/adb/pixelfont` (library, active font, log). Uninstalling the module deletes it.
@@ -63,7 +70,7 @@ Data lives in `/data/adb/pixelfont` (library, active font, log). Uninstalling th
 - Apps that bundle their own fonts (some Google apps, games, browsers rendering web fonts) keep those fonts.
 - Most Dafont fonts have a single weight. Bold text will then look the same as regular text, unless the zip also includes a Bold file. Use **Preview weights** to check before applying.
 - Dafont fonts are often "free for personal use". Check each font's license.
-- In-app search and download need an HTTPS client (the busybox in Magisk / KernelSU / APatch, or `curl`). If downloading fails, PixelFont opens the download in your browser, and you can then pick the file from the **Downloads** tab.
+- Browsing and live previews need an HTTPS client (the busybox in Magisk / KernelSU / APatch, or `curl`). Live previews download each font (usually 50–500 KB) as it scrolls into view; turn them off in Settings to save data. If a download fails, PixelFont opens it in your browser, and you can then pick the file from the **Downloads** tab.
 - If something goes wrong, use **Reset to default font**, disable the module, or just wait: the boot-loop guard reverts automatically.
 
 ## Build

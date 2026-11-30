@@ -279,10 +279,10 @@ cmd_status() {
   bname=; [ -n "$booted" ] && bname=$(cat "$LIB/$booted/name.txt" 2>/dev/null || echo "$booted")
   pending=false; [ "$active" != "$booted" ] && pending=true
   ntg=$(list_targets | wc -l | tr -d ' ')
-  printf '{"ok":true,"active":"%s","activeName":"%s","booted":"%s","bootedName":"%s","pending":%s,"root":"%s","android":"%s","sdk":"%s","device":"%s","model":"%s","http":"%s","targets":%s}\n' \
+  printf '{"ok":true,"active":"%s","activeName":"%s","booted":"%s","bootedName":"%s","pending":%s,"root":"%s","android":"%s","sdk":"%s","device":"%s","model":"%s","http":"%s","targets":%s,"version":"%s"}\n' \
     "$(jstr "$active")" "$(jstr "$aname")" "$(jstr "$booted")" "$(jstr "$bname")" "$pending" "$(root_impl)" \
     "$(jstr "$(getprop ro.build.version.release)")" "$(jstr "$(getprop ro.build.version.sdk)")" \
-    "$(jstr "$(getprop ro.product.device)")" "$(jstr "$(getprop ro.product.model)")" "$(http_client)" "${ntg:-0}"
+    "$(jstr "$(getprop ro.product.device)")" "$(jstr "$(getprop ro.product.model)")" "$(http_client)" "${ntg:-0}" "$(jstr "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)")"
 }
 
 cmd_targets() {
@@ -393,15 +393,20 @@ dafont_zip() { # <slug> -> path of the downloaded zip (cached, so preview + use 
   mkdir -p "$CACHE"
   z=$CACHE/$1.zip
   [ -s "$z" ] && { echo "$z"; return 0; }
-  http_get "https://dl.dafont.com/dl/?f=$1" "$z.part" || { echo "Download failed (no network access or no HTTPS client)"; return 1; }
-  [ "$(head -c 2 "$z.part")" = "PK" ] || { rm -f "$z.part"; echo "Dafont did not return a zip file"; return 1; }
-  mv "$z.part" "$z"
+  part=$z.$$.part
+  http_get "https://dl.dafont.com/dl/?f=$1" "$part" || { echo "Download failed (no network access or no HTTPS client)"; return 1; }
+  [ "$(head -c 2 "$part")" = "PK" ] || { rm -f "$part"; echo "Dafont did not return a zip file"; return 1; }
+  mv -f "$part" "$z"
   echo "$z"
 }
 
 # Lists every face in a font with its weight / italic / variable flag and the
 # font data (base64) so the WebUI can render each weight.
-cmd_inspect() { # lib <id> | dafont <slug> | file <path>
+# Extracted files live in a per-call temp dir that is deleted before returning.
+cmd_inspect() { # lib <id> | dafont <slug> | file <path>   [max bytes of font data]
+  budget=${3:-8388608}
+  case "$budget" in ''|*[!0-9]*) budget=8388608 ;; esac
+  work=$TMPD/inspect.$$
   case "$1" in
     lib)
       d=$LIB/$2
@@ -410,20 +415,19 @@ cmd_inspect() { # lib <id> | dafont <slug> | file <path>
     dafont)
       case "$2" in ''|*[!a-z0-9_]*) die "Invalid Dafont font id: $2" ;; esac
       z=$(dafont_zip "$2") || die "$z"
-      d=$TMPD/inspect
+      d=$work/fonts
       collect_fonts "$z" "$d" ;;
     file)
       [ -f "$2" ] || die "File not found: $2"
-      d=$TMPD/inspect
+      d=$work/fonts
       collect_fonts "$2" "$d" ;;
     *) die "Usage: inspect lib <id> | dafont <slug> | file <path>" ;;
   esac
-  style_list "$d" > "$TMPD/inspect.list"
-  [ -s "$TMPD/inspect.list" ] || die "No usable .ttf/.otf font found"
-  budget=8388608   # don't send more than ~8 MB of font data to the WebUI
+  mkdir -p "$work"
+  style_list "$d" | sort -t "$TAB" -k3,3n -k2,2n > "$work/list"
+  [ -s "$work/list" ] || { rm -rf "$work"; die "No usable .ttf/.otf font found"; }
   printf '{"ok":true,"files":['
   sep=
-  sort -t "$TAB" -k3,3n -k2,2n "$TMPD/inspect.list" > "$TMPD/inspect.sorted"
   while IFS="$TAB" read -r f w i v; do
     sz=$(stat -c %s "$d/$f" 2>/dev/null || echo 0)
     case "$f" in *.otf) mime=font/otf ;; *) mime=font/ttf ;; esac
@@ -435,43 +439,117 @@ cmd_inspect() { # lib <id> | dafont <slug> | file <path>
     fi
     printf '"}'
     sep=,
-  done < "$TMPD/inspect.sorted"
+  done < "$work/list"
   printf ']}\n'
-  [ "$1" = lib ] || rm -rf "$d"
+  rm -rf "$work"
 }
 
-cmd_search() { # <url-encoded query> [page]
-  q=$1; page=${2:-1}
-  case "$q" in ''|*[!A-Za-z0-9%._~+-]*) die "Invalid search query" ;; esac
-  case "$page" in *[!0-9]*) page=1 ;; esac
+# Lists one page of Dafont fonts.
+#   browse top|new|bitmap [page]
+#   browse theme <cat> [page]
+#   browse search <url-encoded query> [page]
+cmd_browse() {
+  kind=$1; [ $# -gt 0 ] && shift
+  case "$kind" in
+    top|new|bitmap) url="https://www.dafont.com/$kind.php?"; page=$1 ;;
+    theme)
+      case "$1" in ''|*[!0-9]*) die "Invalid theme" ;; esac
+      url="https://www.dafont.com/theme.php?cat=$1&"; page=$2 ;;
+    search)
+      case "$1" in ''|*[!A-Za-z0-9%._~+-]*) die "Invalid search query" ;; esac
+      url="https://www.dafont.com/search.php?q=$1&"; page=$2 ;;
+    *) die "Usage: browse top|new|bitmap|theme <cat>|browse top|new|bitmap|theme <cat>|search <query> [page] | cleanup | storage | config | config-set <key> <value>" ;;
+  esac
+  case "$page" in ''|*[!0-9]*) page=1 ;; esac
   mkdir -p "$TMPD"
-  h=$TMPD/search.html
-  http_get "https://www.dafont.com/search.php?q=$q&page=$page" "$h" || die "Could not reach dafont.com"
-  xawk '
-    function pretty(s,  a,n,i,o) { n=split(s,a,"_"); o=""; for (i=1;i<=n;i++) if (a[i]!="") o=o (o==""?"":" ") toupper(substr(a[i],1,1)) substr(a[i],2); return o }
-    function js(s) { gsub(/\\/,"\\\\",s); gsub(/"/,"\\\"",s); gsub(/[\001-\037]/," ",s); return s }
-    { html = html $0 "\n" }
+  h=$TMPD/browse.$$.html
+  http_get "${url}page=$page" "$h" || die "Could not reach dafont.com"
+  xawk -v PAGE="$page" -v Q="'" -v HI="$(high_bytes)" '
+    BEGIN {
+      for (k = 1; k <= 128; k++) W[k] = 127 + k
+      # Windows-1252 characters in the 0x80-0x9F range
+      split("8364 0 8218 402 8222 8230 8224 8225 710 8240 352 8249 338 0 381 0 0 8216 8217 8220 8221 8226 8211 8212 732 8482 353 8250 339 0 382 376", C, " ")
+      for (k = 1; k <= 32; k++) if (C[k] + 0 > 0) W[k] = C[k] + 0
+    }
+    # JSON-escape; Latin-1/CP1252 bytes become \uXXXX so the output is pure ASCII
+    function js(s,  o, i, c, k) { gsub(/\\/,"\\\\",s); gsub(/"/,"\\\"",s); gsub(/[\001-\037]/," ",s)
+      o = ""
+      for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); k = index(HI, c); o = o (k > 0 ? sprintf("\\u%04x", W[k]) : c) }
+      return o }
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function grab(b, re,  m) { if (match(b, re)) return substr(b, RSTART, RLENGTH); return "" }
+    { html = html $0 " " }
     END {
-      s = html
-      while (match(s, /href="[^"]*\.font"[^>]*>(<strong>)?[^<]+/)) {
-        m = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
-        p = m; sub(/^href="/, "", p); sub(/\.font".*/, "", p); sub(/.*\//, "", p); gsub(/-/, "_", p)
-        t = m; sub(/.*>/, "", t); gsub(/^[ \t\n]+|[ \t\n]+$/, "", t)
-        if (!(p in nm) && t != "") nm[p] = t
+      s = html; pages = PAGE + 0
+      while (match(s, /[?&]page=[0-9]+/)) { v = substr(s, RSTART, RLENGTH); sub(/.*=/, "", v); if (v + 0 > pages) pages = v + 0; s = substr(s, RSTART + RLENGTH) }
+      n = split(html, B, /<div class="lv1left/)
+      printf "{\"ok\":true,\"page\":%d,\"pages\":%d,\"fonts\":[", PAGE, pages
+      sep = ""
+      for (k = 2; k <= n; k++) {
+        b = B[k]
+        slug = grab(b, "dl[.]dafont[.]com/dl/[?]f=[A-Za-z0-9_]+"); sub(/.*f=/, "", slug)
+        if (slug == "" || (slug in seen)) continue
+        seen[slug] = 1
+        name = grab(b, "<strong>[^<]*</strong>"); gsub(/<[^>]*>/, "", name); name = trim(name)
+        if (name == "") { name = slug; gsub(/_/, " ", name) }
+        author = grab(b, " by <a [^>]*>[^<]*</a>"); sub(/<\/a>$/, "", author); sub(/.*>/, "", author)
+        lic = grab(b, "class=\"tdn help black\"[^>]*>[^<]*"); sub(/.*>/, "", lic)
+        size = grab(b, "class=\"dl\" title=\"[^\"]*\""); sub(/.*title="/, "", size); sub(/"$/, "", size)
+        prev = grab(b, "background-image:url[(][^)]*[)]"); sub(/^background-image:url\(/, "", prev); sub(/\)$/, "", prev)
+        gsub(/"/, "", prev); gsub(Q, "", prev)
+        if (prev ~ /^\//) prev = "https://www.dafont.com" prev
+        dls = grab(b, "[0-9,]+ downloads"); sub(/ downloads/, "", dls)
+        printf "%s{\"slug\":\"%s\",\"name\":\"%s\",\"author\":\"%s\",\"license\":\"%s\",\"size\":\"%s\",\"downloads\":\"%s\",\"preview\":\"%s\"}", \
+          sep, js(slug), js(name), js(trim(author)), js(trim(lic)), js(size), js(dls), js(prev)
+        sep = ","
       }
-      s = html; sep = ""
-      printf "["
-      while (match(s, /dl\.dafont\.com\/dl\/\?f=[A-Za-z0-9_]+/)) {
-        m = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
-        sl = m; sub(/.*f=/, "", sl)
-        if (sl in seen) continue
-        seen[sl] = 1
-        name = (sl in nm) ? nm[sl] : pretty(sl)
-        printf "%s{\"slug\":\"%s\",\"name\":\"%s\"}", sep, js(sl), js(name); sep = ","
-      }
-      printf "]\n"
+      printf "]}\n"
     }' "$h"
   rm -f "$h"
+}
+
+high_bytes() { # the 128 bytes 0x80..0xFF, in order
+  i=128
+  while [ $i -le 255 ]; do
+    # shellcheck disable=SC2059
+    printf "\\$(printf %o $i)"
+    i=$((i + 1))
+  done
+}
+
+# Deletes every temporary file (preview downloads, extracted fonts, scratch lists).
+cmd_cleanup() {
+  rm -rf "$CACHE" "$TMPD"
+  mkdir -p "$TMPD"
+  echo '{"ok":true}'
+}
+
+dir_kb() { [ -d "$1" ] && du -sk "$1" 2>/dev/null | cut -f1 || echo 0; }
+
+cmd_storage() {
+  printf '{"ok":true,"tempKB":%s,"libraryKB":%s}\n' "$(( $(dir_kb "$CACHE") + $(dir_kb "$TMPD") ))" "$(dir_kb "$LIB")"
+}
+
+# WebUI settings, stored as key=value lines in $DATA/ui.conf
+CONF=$DATA/ui.conf
+cmd_config() {
+  printf '{"ok":true'
+  [ -f "$CONF" ] && while IFS= read -r line; do
+    k=${line%%=*}; v=${line#*=}
+    case "$k" in ''|*[!a-z_]*) continue ;; esac
+    printf ',"%s":"%s"' "$k" "$(jstr "$v")"
+  done < "$CONF"
+  printf '}\n'
+}
+
+cmd_config_set() { # <key> <value>
+  case "$1" in ''|*[!a-z_]*) die "Invalid setting name" ;; esac
+  v=$(printf '%s' "$2" | tr -d '\n\r' | cut -c1-200)
+  touch "$CONF"
+  grep -v "^$1=" "$CONF" > "$CONF.tmp" 2>/dev/null
+  printf '%s=%s\n' "$1" "$v" >> "$CONF.tmp"
+  mv -f "$CONF.tmp" "$CONF"
+  echo '{"ok":true}'
 }
 
 cmd_apply() { # <library id>
@@ -562,13 +640,13 @@ cmd_boot_mount() {
 # Called from service.sh once boot has completed.
 cmd_boot_done() {
   echo 0 > "$BOOTCOUNT"
-  rm -rf "$TMPD"/extract.* "$CACHE" 2>/dev/null
+  rm -rf "$TMPD" "$CACHE" 2>/dev/null
   update_desc
 }
 
 usage() {
   cat <<'EOF'
-{"ok":true,"usage":"pixelfont.sh status | library | downloads | targets | plan | search <query> [page] | download <dafont_id> [name] | import <file> [name] | apply <id> | reset | delete <id> | inspect lib <id>|dafont <slug>|file <path> | open <https-url> | reboot | log"}
+{"ok":true,"usage":"pixelfont.sh status | library | downloads | targets | plan | browse top|new|bitmap|theme <cat>|search <query> [page] | cleanup | storage | config | config-set <key> <value> | download <dafont_id> [name] | import <file> [name] | apply <id> | reset | delete <id> | inspect lib <id>|dafont <slug>|file <path> | open <https-url> | reboot | log"}
 EOF
 }
 
@@ -580,7 +658,12 @@ case "$cmd" in
   downloads) cmd_downloads ;;
   targets) cmd_targets ;;
   plan) cmd_plan ;;
-  search) cmd_search "$@" ;;
+  browse) cmd_browse "$@" ;;
+  search) cmd_browse search "$@" ;;
+  cleanup) cmd_cleanup ;;
+  storage) cmd_storage ;;
+  config) cmd_config ;;
+  config-set) cmd_config_set "$@" ;;
   download) cmd_download "$@" ;;
   import|install) cmd_import "$@" ;;
   apply|set) cmd_apply "$@" ;;
