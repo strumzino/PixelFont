@@ -4,6 +4,8 @@ A root module (Magisk / KernelSU / APatch) that sets **any font from [Dafont](ht
 
 Built for the **Pixel 9** (Android 14–17, Google Sans + Roboto). It also works on most other phones running Android 8+.
 
+To support me - [****](https://ko-fi.com/strumzino)
+
 ## Features
 
 - **Browse Dafont inside the app.** It opens on Dafont's **Top** fonts, has page arrows at the bottom of each page, and has a **Theme** dropdown with every Dafont category (Fancy, Techno, Gothic, Basic, Script, Pixel/bitmap, New fonts, …) plus search.
