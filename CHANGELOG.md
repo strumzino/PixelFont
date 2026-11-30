@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.4.1
+- Browse now shows one page at a time with **page arrows at the bottom** (first ‹ previous · page X / Y · next › last), instead of endless scrolling. Changing page jumps back to the top of the list.
+
 ## v1.4.0
 - **Much smoother UI:**
   - Live previews no longer send each font through the root-shell bridge as base64 text (up to ~1 MB per font). The WebView now loads fonts by URL from a temporary folder, and several previews share one root call.

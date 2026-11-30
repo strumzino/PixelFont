@@ -440,11 +440,8 @@ function fillThemeSelect() {
 }
 
 function startListing(kind, arg, label) {
-  Object.assign(browse, { kind, arg, label, page: 0, pages: 1, loading: false, seq: browse.seq + 1, seen: new Set() });
-  queue.length = 0;
-  $('results').replaceChildren();
-  updateListInfo();
-  loadNextPage();
+  Object.assign(browse, { kind, arg, label, page: 0, pages: 0, loading: false });
+  goToPage(1, false);
 }
 
 function updateListInfo() {
@@ -456,6 +453,26 @@ function updateListInfo() {
   }
   if (browse.page) parts.push(el('span', {}, `Page ${browse.page} of ${browse.pages}`));
   info.replaceChildren(...parts);
+  renderPager();
+}
+
+// ‹ › page arrows under the list (plus first / last page)
+function renderPager() {
+  const pager = $('pager');
+  if (!browse.page || browse.pages <= 1) { pager.classList.add('hidden'); return; }
+  const btn = (label, page, title) => el('button', {
+    class: 'pg-btn', title, 'aria-label': title,
+    disabled: browse.loading || page < 1 || page > browse.pages || page === browse.page ? 'disabled' : null,
+    onclick: () => goToPage(page, true),
+  }, label);
+  pager.replaceChildren(
+    btn('«', 1, 'First page'),
+    btn('‹', browse.page - 1, 'Previous page'),
+    el('span', { class: 'pg-label' }, `${browse.page} / ${browse.pages}`),
+    btn('›', browse.page + 1, 'Next page'),
+    btn('»', browse.pages, 'Last page'),
+  );
+  pager.classList.remove('hidden');
 }
 
 function clearSearch() {
@@ -463,12 +480,15 @@ function clearSearch() {
   onThemeChange();
 }
 
-async function loadNextPage() {
-  if (browse.loading || browse.page >= browse.pages) return;
+async function goToPage(page, scroll) {
+  const seq = ++browse.seq;
   browse.loading = true;
-  const seq = browse.seq;
-  const page = browse.page + 1;
+  queue.length = 0;
+  const box = $('results');
+  box.replaceChildren();
   $('listLoading').classList.remove('hidden');
+  renderPager();
+  if (scroll) $('tab-browse').scrollIntoView({ block: 'start' });
   const args = browse.kind === 'theme' ? ['theme', browse.arg, String(page)]
     : browse.kind === 'search' ? ['search', browse.arg, String(page)]
       : [browse.kind, String(page)];
@@ -479,33 +499,23 @@ async function loadNextPage() {
   } catch (e) {
     err = e;
   }
-  if (seq !== browse.seq) return; // a newer listing replaced this one
+  if (seq !== browse.seq) return; // a newer request replaced this one
   browse.loading = false;
   $('listLoading').classList.add('hidden');
-  const box = $('results');
   if (err) {
-    if (!box.childElementCount) box.replaceChildren(el('div', { class: 'empty' }, `Couldn't load fonts from Dafont. ${err.message}`));
-    else toast(err.message);
-    browse.pages = browse.page; // stop the infinite scroll
+    box.replaceChildren(el('div', { class: 'empty' }, `Couldn't load fonts from Dafont. ${err.message}`));
+    renderPager();
     return;
   }
   browse.page = res.page;
   browse.pages = Math.max(res.page, res.pages);
-  const fresh = res.fonts.filter((f) => !browse.seen.has(f.slug));
-  fresh.forEach((f) => browse.seen.add(f.slug));
-  if (!res.fonts.length) browse.pages = browse.page;
-  if (!box.childElementCount && !fresh.length) box.replaceChildren(el('div', { class: 'empty' }, 'No fonts found.'));
-  fresh.forEach((f) => {
+  if (!res.fonts.length) box.replaceChildren(el('div', { class: 'empty' }, 'No fonts found.'));
+  res.fonts.forEach((f) => {
     const card = dafontCard(f);
     box.append(card);
     watchCard(card);
   });
   updateListInfo();
-  // Keep filling if the sentinel is still on screen (tall screens / few results)
-  requestAnimationFrame(() => {
-    const r = $('sentinel').getBoundingClientRect();
-    if (r.top < window.innerHeight + 400 && isTabVisible('browse')) loadNextPage();
-  });
 }
 
 function dafontCard(f) {
@@ -818,9 +828,6 @@ $('searchForm').addEventListener('submit', (e) => {
   startListing('search', enc, q);
 });
 
-new IntersectionObserver((entries) => {
-  if (entries.some((e) => e.isIntersecting)) loadNextPage();
-}, { rootMargin: '600px 0px' }).observe($('sentinel'));
 
 $('resetBtn').addEventListener('click', async () => {
   const r = await busy('Restoring default font…', () => pf('reset'));

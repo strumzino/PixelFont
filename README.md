@@ -6,7 +6,7 @@ Built for the **Pixel 9** (Android 14–17, Google Sans + Roboto). It also works
 
 ## Features
 
-- **Browse Dafont inside the app.** It opens on Dafont's **Top** fonts, keeps loading more as you scroll, and has a **Theme** dropdown with every Dafont category (Fancy, Techno, Gothic, Basic, Script, Pixel/bitmap, New fonts, …) plus search.
+- **Browse Dafont inside the app.** It opens on Dafont's **Top** fonts, has page arrows at the bottom of each page, and has a **Theme** dropdown with every Dafont category (Fancy, Techno, Gothic, Basic, Script, Pixel/bitmap, New fonts, …) plus search.
 - **Live previews with no extra taps.** Each font is rendered in the real font as you scroll: a sample line, plus a chip for every weight and italic it includes. A badge flags single-weight fonts, where bold text will look the same as regular. Previews show the card's own preview text and size.
 - **One tap to apply:** *Use font…* downloads, installs and applies the font. *Save* adds it to **My fonts**.
 - **Different fonts for different areas.** When you use a font, you choose where it goes:

@@ -165,7 +165,6 @@ select { appearance: auto; }
 
 .note { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
 .empty { color: var(--muted); text-align: center; padding: 28px 8px; }
-.sentinel { height: 1px; }
 .loading { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); padding: 18px; font-size: 13px; }
 .mono { font: 11px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; color: var(--muted); max-height: 260px; overflow: auto; }
 
@@ -261,3 +260,13 @@ summary { cursor: pointer; font-weight: 600; }
 .check-list .st { flex: none; width: 1.2em; }
 .check-list .bad { color: var(--danger); }
 .check-msg { font-size: 13px; margin: 6px 0; }
+
+/* ---------------------------------------------------------------- pager */
+.pager { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 16px 0 8px; }
+.pg-btn {
+  min-width: 44px; height: 44px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 22px; line-height: 1; cursor: pointer;
+}
+.pg-btn:not(:disabled):active { transform: scale(.94); }
+.pg-btn:disabled { opacity: .35; cursor: default; }
+.pg-label { min-width: 72px; text-align: center; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
