@@ -2,7 +2,7 @@
 
 A root module (Magisk / KernelSU / APatch) that sets **any font from [Dafont](https://www.dafont.com)** as your system font, from a built-in WebUI. **Reset to default** brings the stock font back.
 
-Built for the **Pixel 9** (Android 14–16, Google Sans + Roboto). It also works on most other phones running Android 8+.
+Built for the **Pixel 9** (Android 14–17, Google Sans + Roboto). It also works on most other phones running Android 8+.
 
 ## Features
 
