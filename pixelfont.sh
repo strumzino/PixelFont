@@ -21,6 +21,7 @@ STATE=$DATA/active.name
 BOOTED=$DATA/booted.name
 BOOTCOUNT=$DATA/bootcount
 TMPD=$DATA/tmp
+CACHE=$DATA/cache
 LOG=$DATA/pixelfont.log
 
 FONT_DIRS=${PF_FONT_DIRS:-"/system/fonts /product/fonts /system/product/fonts /system_ext/fonts /my_product/fonts"}
@@ -219,16 +220,53 @@ function it(n,  s) { s=tolower(n); return (s ~ /italic|oblique/) ? 1 : 0 }
 function d(a,b) { return a>b ? a-b : b-a }
 '
 
+# Reads the font's own metadata: prints "<weight> <italic 0|1> <variable 0|1>".
+# weight = OS/2 usWeightClass, italic = OS/2 fsSelection bit 0, variable = has an fvar table.
+font_meta() {
+  hdr=$(od -An -tu1 -v -N 1036 "$1" 2>/dev/null)
+  # shellcheck disable=SC2116
+  set -- "$1" $(echo $hdr | xawk '{
+    n = $5*256 + $6; os2 = ""; fvar = 0
+    for (i = 0; i < n && 12 + i*16 + 16 <= NF; i++) {
+      b = 12 + i*16
+      tag = sprintf("%c%c%c%c", $(b+1), $(b+2), $(b+3), $(b+4))
+      if (tag == "OS/2") os2 = ((($(b+9)*256 + $(b+10))*256 + $(b+11))*256 + $(b+12))
+      if (tag == "fvar") fvar = 1
+    }
+    print (os2 == "" ? -1 : os2), fvar }')
+  [ "${2:--1}" -ge 0 ] 2>/dev/null || return 1
+  od -An -tu1 -v -j "$2" -N 64 "$1" 2>/dev/null | tr -s ' \n' '  ' | xawk -v V="$3" '{
+    w = $5*256 + $6; fs = $63*256 + $64
+    if (w > 0 && w < 10) w *= 100          # some old fonts use a 1-9 scale
+    if (w < 1 || w > 1000) w = 0
+    print w, fs % 2, V }'
+}
+
+# Prints "<file><TAB><weight><TAB><italic><TAB><variable>" for every font in a dir.
+# The font metadata wins; the filename is used when the metadata is missing or
+# says "Regular" while the name clearly says otherwise (common in free fonts).
+style_list() {
+  for f in $(font_files "$1"); do
+    printf '%s\t%s\n' "$f" "$(font_meta "$1/$f")"
+  done | xawk -F '\t' "$AWK_STYLE"'{
+    split($2, m, " "); w = m[1] + 0; i = m[2] + 0; v = m[3] + 0
+    fw = wt($1)
+    if (w == 0 || (w == 400 && fw != 400)) w = fw
+    if (it($1)) i = 1
+    printf "%s\t%d\t%d\t%d\n", $1, w, i, v }'
+}
+
 plan() { # prints "source<TAB>target" for every target
   [ -d "$ACTIVE" ] || return 0
   mkdir -p "$TMPD"
-  font_files "$ACTIVE" > "$TMPD/src.list"
+  style_list "$ACTIVE" > "$TMPD/src.list"
   [ -s "$TMPD/src.list" ] || return 0
   list_targets > "$TMPD/tgt.list"
+  # A variable font covers every weight, so it is a good (not perfect) match for any target.
   xawk -v A="$ACTIVE" "$AWK_STYLE"'
-    FNR==NR { n++; s[n]=$0; sw[n]=wt($0); si[n]=it($0); next }
+    FNR==NR { split($0, c, "\t"); n++; s[n]=c[1]; sw[n]=c[2]; si[n]=c[3]; sv[n]=c[4]; next }
     { b=$0; sub(/.*\//,"",b); w=wt(b); i=it(b); best=0; bs=1e9
-      for (k=1; k<=n; k++) { sc=d(sw[k],w) + (si[k]!=i ? 1000 : 0); if (sc<bs) { bs=sc; best=k } }
+      for (k=1; k<=n; k++) { sc=(sv[k] ? (d(sw[k],w) ? 50 : 0) : d(sw[k],w)) + (si[k]!=i ? 1000 : 0); if (sc<bs) { bs=sc; best=k } }
       if (best) print A "/" s[best] "\t" $0 }' "$TMPD/src.list" "$TMPD/tgt.list"
 }
 
@@ -302,33 +340,36 @@ cmd_downloads() {
   printf ']\n'
 }
 
+collect_fonts() { # <file.zip|ttf|otf> <destdir>: extract the usable fonts into destdir
+  work=$TMPD/extract.$$
+  rm -rf "$work" "$2"; mkdir -p "$work/x" "$2"
+  case "$(lower "$1")" in
+    *.zip) xunzip "$1" "$work/x" || { rm -rf "$work" "$2"; die "Could not extract the zip file"; } ;;
+    *.ttf|*.otf) cp "$1" "$work/x/" ;;
+    *) rm -rf "$work" "$2"; die "Unsupported file (use .zip, .ttf or .otf)" ;;
+  esac
+  find "$work/x" -type f 2>/dev/null | while read -r f; do
+    case "$f" in */__MACOSX/*) continue ;; esac
+    b=${f##*/}
+    case "$(lower "$b")" in *.ttf|*.otf) ;; *) continue ;; esac
+    is_font "$f" || continue
+    cp "$f" "$2/$(sanitize_file "$b")"
+  done
+  # Prefer .ttf when a zip ships both .ttf and .otf of the same face
+  for o in "$2"/*.otf; do
+    [ -f "$o" ] && [ -f "${o%.otf}.ttf" ] && rm -f "$o"
+  done
+  rm -rf "$work"
+}
+
 cmd_import() { # <file.zip|ttf|otf> [display name]
   src=$1
   [ -f "$src" ] || die "File not found: $src"
   base=${src##*/}; base=${base%.*}
   name=${2:-$base}
   id=$(sanitize "$name")
-  work=$TMPD/import.$$
-  rm -rf "$work"; mkdir -p "$work/x"
-  case "$(lower "$src")" in
-    *.zip) xunzip "$src" "$work/x" || { rm -rf "$work"; die "Could not extract the zip file"; } ;;
-    *.ttf|*.otf) cp "$src" "$work/x/" ;;
-    *) rm -rf "$work"; die "Unsupported file (use .zip, .ttf or .otf)" ;;
-  esac
   dest=$LIB/$id
-  rm -rf "$dest.new"; mkdir -p "$dest.new"
-  find "$work/x" -type f 2>/dev/null | while read -r f; do
-    case "$f" in */__MACOSX/*) continue ;; esac
-    b=${f##*/}
-    case "$(lower "$b")" in *.ttf|*.otf) ;; *) continue ;; esac
-    is_font "$f" || continue
-    cp "$f" "$dest.new/$(sanitize_file "$b")"
-  done
-  # Prefer .ttf when a zip ships both .ttf and .otf of the same face
-  for o in "$dest.new"/*.otf; do
-    [ -f "$o" ] && [ -f "${o%.otf}.ttf" ] && rm -f "$o"
-  done
-  rm -rf "$work"
+  collect_fonts "$src" "$dest.new"
   n=$(font_files "$dest.new" | wc -l | tr -d ' ')
   if [ "$n" = 0 ]; then rm -rf "$dest.new"; die "No usable .ttf/.otf font found in $base"; fi
   printf '%s' "$name" > "$dest.new/name.txt"
@@ -340,15 +381,63 @@ cmd_import() { # <file.zip|ttf|otf> [display name]
 cmd_download() { # <dafont slug> [display name]
   slug=$1
   case "$slug" in ''|*[!a-z0-9_]*) die "Invalid Dafont font id: $slug" ;; esac
-  mkdir -p "$TMPD"
-  z=$TMPD/$slug.zip
-  http_get "https://dl.dafont.com/dl/?f=$slug" "$z" || die "Download failed (no network access or no HTTPS client)"
-  [ "$(head -c 2 "$z")" = "PK" ] || { rm -f "$z"; die "Dafont did not return a zip file"; }
+  z=$(dafont_zip "$slug") || die "$z"
   out=$(cmd_import "$z" "${2:-$slug}")
   rc=$?
   rm -f "$z"
   echo "$out"
   return $rc
+}
+
+dafont_zip() { # <slug> -> path of the downloaded zip (cached, so preview + use downloads once)
+  mkdir -p "$CACHE"
+  z=$CACHE/$1.zip
+  [ -s "$z" ] && { echo "$z"; return 0; }
+  http_get "https://dl.dafont.com/dl/?f=$1" "$z.part" || { echo "Download failed (no network access or no HTTPS client)"; return 1; }
+  [ "$(head -c 2 "$z.part")" = "PK" ] || { rm -f "$z.part"; echo "Dafont did not return a zip file"; return 1; }
+  mv "$z.part" "$z"
+  echo "$z"
+}
+
+# Lists every face in a font with its weight / italic / variable flag and the
+# font data (base64) so the WebUI can render each weight.
+cmd_inspect() { # lib <id> | dafont <slug> | file <path>
+  case "$1" in
+    lib)
+      d=$LIB/$2
+      case "$2" in ''|*/*|.|..) die "Invalid id" ;; esac
+      [ -d "$d" ] || die "Font '$2' is not in the library" ;;
+    dafont)
+      case "$2" in ''|*[!a-z0-9_]*) die "Invalid Dafont font id: $2" ;; esac
+      z=$(dafont_zip "$2") || die "$z"
+      d=$TMPD/inspect
+      collect_fonts "$z" "$d" ;;
+    file)
+      [ -f "$2" ] || die "File not found: $2"
+      d=$TMPD/inspect
+      collect_fonts "$2" "$d" ;;
+    *) die "Usage: inspect lib <id> | dafont <slug> | file <path>" ;;
+  esac
+  style_list "$d" > "$TMPD/inspect.list"
+  [ -s "$TMPD/inspect.list" ] || die "No usable .ttf/.otf font found"
+  budget=8388608   # don't send more than ~8 MB of font data to the WebUI
+  printf '{"ok":true,"files":['
+  sep=
+  sort -t "$TAB" -k3,3n -k2,2n "$TMPD/inspect.list" > "$TMPD/inspect.sorted"
+  while IFS="$TAB" read -r f w i v; do
+    sz=$(stat -c %s "$d/$f" 2>/dev/null || echo 0)
+    case "$f" in *.otf) mime=font/otf ;; *) mime=font/ttf ;; esac
+    printf '%s{"file":"%s","weight":%s,"italic":%s,"variable":%s,"size":%s,"mime":"%s","data":"' \
+      "$sep" "$(jstr "$f")" "$w" "$([ "$i" = 1 ] && echo true || echo false)" "$([ "$v" = 1 ] && echo true || echo false)" "$sz" "$mime"
+    if [ "$sz" -le "$budget" ]; then
+      budget=$((budget - sz))
+      if command -v base64 >/dev/null 2>&1; then base64 < "$d/$f"; else "$BB" base64 < "$d/$f"; fi | tr -d '\n\r '
+    fi
+    printf '"}'
+    sep=,
+  done < "$TMPD/inspect.sorted"
+  printf ']}\n'
+  [ "$1" = lib ] || rm -rf "$d"
 }
 
 cmd_search() { # <url-encoded query> [page]
@@ -424,20 +513,6 @@ cmd_delete() { # <library id>
   echo '{"ok":true}'
 }
 
-cmd_preview() { # <library id>  -> base64 of the regular face, for the WebUI preview
-  d=$LIB/$1
-  [ -n "$1" ] && [ -d "$d" ] || die "Not found"
-  f=$(font_files "$d" | xawk "$AWK_STYLE"'
-    { sc = d(wt($0),400) + (it($0) ? 1000 : 0); if (best=="" || sc<bs) { bs=sc; best=$0 } }
-    END { print best }')
-  [ -n "$f" ] || die "No font files"
-  [ "$(stat -c %s "$d/$f")" -le 4194304 ] || die "Font too large to preview"
-  case "$f" in *.otf) mime=font/otf ;; *) mime=font/ttf ;; esac
-  printf '{"ok":true,"file":"%s","mime":"%s","data":"' "$(jstr "$f")" "$mime"
-  if command -v base64 >/dev/null 2>&1; then base64 < "$d/$f"; else "$BB" base64 < "$d/$f"; fi | tr -d '\n\r '
-  printf '"}\n'
-}
-
 cmd_open() { # <https url>  open in the default browser
   case "$1" in https://*) ;; *) die "Only https links can be opened" ;; esac
   am start -a android.intent.action.VIEW -d "$1" >/dev/null 2>&1 || die "Could not open a browser"
@@ -487,13 +562,13 @@ cmd_boot_mount() {
 # Called from service.sh once boot has completed.
 cmd_boot_done() {
   echo 0 > "$BOOTCOUNT"
-  rm -rf "$TMPD"/import.* 2>/dev/null
+  rm -rf "$TMPD"/extract.* "$CACHE" 2>/dev/null
   update_desc
 }
 
 usage() {
   cat <<'EOF'
-{"ok":true,"usage":"pixelfont.sh status | library | downloads | targets | plan | search <query> [page] | download <dafont_id> [name] | import <file> [name] | apply <id> | reset | delete <id> | preview <id> | open <https-url> | reboot | log"}
+{"ok":true,"usage":"pixelfont.sh status | library | downloads | targets | plan | search <query> [page] | download <dafont_id> [name] | import <file> [name] | apply <id> | reset | delete <id> | inspect lib <id>|dafont <slug>|file <path> | open <https-url> | reboot | log"}
 EOF
 }
 
@@ -511,7 +586,7 @@ case "$cmd" in
   apply|set) cmd_apply "$@" ;;
   reset) cmd_reset ;;
   delete|remove) cmd_delete "$@" ;;
-  preview) cmd_preview "$@" ;;
+  inspect|preview) cmd_inspect "$@" ;;
   open) cmd_open "$@" ;;
   reboot) cmd_reboot ;;
   log) cmd_log ;;

@@ -9,9 +9,10 @@ Built for the **Pixel 9** (Android 14–16, Google Sans + Roboto). It also works
 - **Search Dafont inside the app.** Tap *Use as system font* and PixelFont downloads, installs and applies the font.
 - **Browse dafont.com** in your browser instead, or paste a Dafont link.
 - **Downloads tab:** any `.zip`, `.ttf` or `.otf` in your Download folder can be applied in one tap, from Dafont or anywhere else.
-- **My fonts:** a library of fonts you've added, with a live preview.
+- **My fonts:** a library of fonts you've added.
+- **Preview weights:** on any font (Dafont result, download or saved font), see every weight and italic it includes, each rendered in the real font. A badge says whether the font has several weights or only one.
 - **Reset to default font:** goes back to the stock font.
-- **Weight matching:** if the font ships Bold / Italic / Light files, they're mapped to the matching system weights.
+- **Weight matching:** if the font ships Bold / Italic / Light files, they're mapped to the matching system weights. Weights are read from the font's own metadata (OS/2 table), with the filename as a fallback. Variable fonts are detected too.
 - **Boot-loop guard:** if the phone fails to finish booting 3 times in a row with a custom font, PixelFont reverts to the stock font automatically.
 
 ## Install
@@ -49,6 +50,7 @@ su -c sh /data/adb/modules/pixelfont/pixelfont.sh status
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh search pixel
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh download pixel_operator "Pixel Operator"
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh import /sdcard/Download/myfont.zip
+su -c sh /data/adb/modules/pixelfont/pixelfont.sh inspect dafont pixel_operator   # weights, as JSON
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh apply Pixel_Operator
 su -c sh /data/adb/modules/pixelfont/pixelfont.sh reset
 ```
@@ -59,7 +61,7 @@ Data lives in `/data/adb/pixelfont` (library, active font, log). Uninstalling th
 
 - **A reboot is required** after changing the font, because zygote only loads fonts at boot.
 - Apps that bundle their own fonts (some Google apps, games, browsers rendering web fonts) keep those fonts.
-- Most Dafont fonts have a single weight. Bold text will then look the same as regular text, unless the zip also includes a Bold file.
+- Most Dafont fonts have a single weight. Bold text will then look the same as regular text, unless the zip also includes a Bold file. Use **Preview weights** to check before applying.
 - Dafont fonts are often "free for personal use". Check each font's license.
 - In-app search and download need an HTTPS client (the busybox in Magisk / KernelSU / APatch, or `curl`). If downloading fails, PixelFont opens the download in your browser, and you can then pick the file from the **Downloads** tab.
 - If something goes wrong, use **Reset to default font**, disable the module, or just wait: the boot-loop guard reverts automatically.

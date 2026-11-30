@@ -101,7 +101,6 @@ summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .item-meta { color: var(--muted); font-size: 12px; word-break: break-all; }
 .item-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .preview-img { width: 100%; max-height: 64px; object-fit: contain; object-position: left center; border-radius: 8px; background: #fff; }
-.preview-text { font-size: 26px; line-height: 1.25; word-break: break-word; min-height: 1em; }
 .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--tonal); color: var(--on-tonal); }
 
 .note { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
@@ -120,3 +119,12 @@ summary { cursor: pointer; color: var(--muted); font-weight: 600; }
   background: #2b2f38; color: #fff; padding: 10px 16px; border-radius: 12px; z-index: 11;
   max-width: calc(100% - 32px); font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.3);
 }
+
+/* weight preview */
+.weights { display: flex; flex-direction: column; gap: 10px; background: var(--surface-2); border-radius: 12px; padding: 12px; }
+.w-summary { font-size: 13px; font-weight: 600; padding: 6px 10px; border-radius: 8px; align-self: flex-start; }
+.w-summary.multi { background: var(--tonal); color: var(--on-tonal); }
+.w-summary.single { background: var(--warn-bg); color: var(--warn-text); }
+.w-row { display: flex; flex-direction: column; gap: 2px; }
+.w-label { font-size: 11px; color: var(--muted); word-break: break-all; }
+.w-sample { font-size: 24px; line-height: 1.25; word-break: break-word; }

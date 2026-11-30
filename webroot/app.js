@@ -170,14 +170,17 @@ function renderResult(f) {
   const name = decodeEntities(f.name);
   const img = el('img', { class: 'preview-img', alt: name, loading: 'lazy', src: dafontPreviewUrl(f.slug) });
   img.addEventListener('error', () => img.remove());
+  const panel = weightsPanel();
   return el('div', { class: 'item' },
     el('div', { class: 'item-head' },
       el('div', {}, el('div', { class: 'item-title' }, name), el('div', { class: 'item-meta' }, f.slug)),
     ),
     img,
+    panel,
     el('div', { class: 'item-actions' },
       el('button', { class: 'btn primary small', onclick: () => downloadAndApply(f.slug, name) }, 'Use as system font'),
-      el('button', { class: 'btn tonal small', onclick: () => downloadOnly(f.slug, name) }, 'Save'),
+      weightsButton(panel, ['dafont', f.slug], `Checking ${name}…`),
+      el('button', { class: 'btn small', onclick: () => downloadOnly(f.slug, name) }, 'Save'),
       el('button', { class: 'btn small', onclick: () => openUrl(`https://www.dafont.com/${f.slug.replace(/_/g, '-')}.font`) }, 'View on Dafont'),
     ),
   );
@@ -223,11 +226,13 @@ async function loadDownloads() {
   }
   box.replaceChildren(...list.map((f) => {
     const display = f.name.replace(/\.(zip|ttf|otf)$/i, '');
+    const panel = weightsPanel();
     return el('div', { class: 'item' },
       el('div', {},
         el('div', { class: 'item-title' }, f.name),
         el('div', { class: 'item-meta' }, `${fmtSize(f.size)} · ${new Date(f.mtime * 1000).toLocaleString()}`),
       ),
+      panel,
       el('div', { class: 'item-actions' },
         el('button', {
           class: 'btn primary small',
@@ -236,8 +241,9 @@ async function loadDownloads() {
             if (r) await applyFont(r.id);
           },
         }, 'Use as system font'),
+        weightsButton(panel, ['file', f.path], 'Reading font…'),
         el('button', {
-          class: 'btn tonal small',
+          class: 'btn small',
           onclick: async () => {
             const r = await busy('Importing…', () => pf('import', f.path, display));
             if (r) { toast(`${r.name} added to My fonts`); loadLibrary(); }
@@ -250,22 +256,84 @@ async function loadDownloads() {
 
 /* ------------------------------------------------------------------ library */
 
-const loadedFaces = new Set();
+const WEIGHT_NAMES = { 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black' };
+const weightName = (w) => WEIGHT_NAMES[Math.min(900, Math.max(100, Math.round(w / 100) * 100))];
+let faceSeq = 0;
 
-async function showPreview(id, target) {
-  const family = `pf_${id.replace(/[^A-Za-z0-9_]/g, '_')}`;
-  if (!loadedFaces.has(family)) {
-    const r = await pf('preview', id).catch((e) => { toast(e.message); return null; });
-    if (!r) return;
-    const face = new FontFace(family, `url(data:${r.mime};base64,${r.data})`);
-    await face.load().catch(() => null);
-    document.fonts.add(face);
-    loadedFaces.add(family);
+function weightSummary(files) {
+  const variable = files.some((f) => f.variable);
+  const upright = new Set(files.filter((f) => !f.italic).map((f) => f.weight));
+  const hasItalic = files.some((f) => f.italic);
+  if (variable) return { multi: true, text: 'Variable font: covers every weight from Thin to Black' };
+  const n = Math.max(upright.size, new Set(files.map((f) => f.weight)).size);
+  if (n > 1) {
+    const names = [...new Set(files.map((f) => f.weight))].sort((a, b) => a - b).map(weightName);
+    return { multi: true, text: `${n} weights: ${names.join(', ')}${hasItalic ? ' + italics' : ''}` };
   }
-  target.style.fontFamily = `'${family}', sans-serif`;
-  target.textContent = sample();
-  target.classList.remove('hidden');
+  return { multi: false, text: `Single weight${hasItalic ? ' (with italic)' : ''}. Bold text in the system will look the same as regular text.` };
 }
+
+function sampleRow(label, family, weight, italic) {
+  return el('div', { class: 'w-row' },
+    el('div', { class: 'w-label' }, label),
+    el('div', { class: 'w-sample', style: `font-family:'${family}',sans-serif;font-weight:${weight};font-style:${italic ? 'italic' : 'normal'}` }, sample()),
+  );
+}
+
+async function renderWeights(panel, files) {
+  const sum = weightSummary(files);
+  const rows = [];
+  for (const f of files) {
+    const style = f.italic ? 'italic' : 'normal';
+    if (!f.data) {
+      rows.push(el('div', { class: 'w-row' }, el('div', { class: 'w-label' }, `${f.file}: too large to preview`)));
+      continue;
+    }
+    const family = `pfw_${faceSeq++}`;
+    const face = new FontFace(family, `url(data:${f.mime};base64,${f.data})`, { weight: f.variable ? '1 1000' : String(f.weight), style });
+    try {
+      await face.load();
+      document.fonts.add(face);
+    } catch (_) {
+      rows.push(el('div', { class: 'w-row' }, el('div', { class: 'w-label' }, `${f.file}: could not be rendered`)));
+      continue;
+    }
+    if (f.variable) {
+      for (const w of [100, 300, 400, 500, 700, 900]) {
+        rows.push(sampleRow(`${weightName(w)} ${w}${f.italic ? ' Italic' : ''} · variable`, family, w, f.italic));
+      }
+    } else {
+      rows.push(sampleRow(`${weightName(f.weight)} ${f.weight}${f.italic ? ' Italic' : ''} · ${f.file}`, family, f.weight, f.italic));
+    }
+  }
+  panel.replaceChildren(
+    el('div', { class: `w-summary ${sum.multi ? 'multi' : 'single'}` }, sum.text),
+    ...rows,
+  );
+}
+
+function weightsButton(panel, args, busyText) {
+  const btn = el('button', { class: 'btn tonal small' }, 'Preview weights');
+  btn.addEventListener('click', async () => {
+    if (!panel.classList.contains('hidden')) {
+      panel.classList.add('hidden');
+      btn.textContent = 'Preview weights';
+      return;
+    }
+    if (!panel.dataset.loaded) {
+      const r = await busy(busyText, () => pf('inspect', ...args));
+      if (!r) return;
+      await renderWeights(panel, r.files);
+      panel.dataset.loaded = '1';
+    }
+    panel.querySelectorAll('.w-sample').forEach((n) => { n.textContent = sample(); });
+    panel.classList.remove('hidden');
+    btn.textContent = 'Hide weights';
+  });
+  return btn;
+}
+
+const weightsPanel = () => el('div', { class: 'weights hidden' });
 
 async function loadLibrary() {
   const box = $('library');
@@ -281,7 +349,7 @@ async function loadLibrary() {
     return;
   }
   box.replaceChildren(...list.map((f) => {
-    const prev = el('div', { class: 'preview-text hidden' });
+    const panel = weightsPanel();
     const node = el('div', { class: `item${f.active ? ' active' : ''}` },
       el('div', { class: 'item-head' },
         el('div', {},
@@ -290,10 +358,10 @@ async function loadLibrary() {
         ),
         f.active ? el('span', { class: 'badge' }, 'Selected') : null,
       ),
-      prev,
+      panel,
       el('div', { class: 'item-actions' },
         f.active ? null : el('button', { class: 'btn primary small', onclick: () => applyFont(f.id) }, 'Use as system font'),
-        el('button', { class: 'btn tonal small', onclick: () => showPreview(f.id, prev) }, 'Preview'),
+        weightsButton(panel, ['lib', f.id], 'Reading font…'),
         f.active ? null : el('button', {
           class: 'btn danger small',
           onclick: async () => {
@@ -355,7 +423,7 @@ $('sampleInput').addEventListener('change', () => {
     const slug = img.closest('.item').querySelector('.item-meta').textContent;
     img.src = dafontPreviewUrl(slug);
   });
-  document.querySelectorAll('.preview-text:not(.hidden)').forEach((p) => { p.textContent = sample(); });
+  document.querySelectorAll('.w-sample').forEach((p) => { p.textContent = sample(); });
 });
 
 $('refreshDl').addEventListener('click', loadDownloads);
