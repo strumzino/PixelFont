@@ -44,6 +44,7 @@ Each chosen font is copied to `/data/adb/pixelfont/active/`. At `post-fs-data` (
 1. Writes the replacement files into the **module's own `system/` folder** (for example `system/product/fonts/GoogleSans-Regular.ttf`). Magisk, KernelSU or APatch then mount them together with every other module. This means another module that touches `/system` or `/product`, such as an emoji module, can no longer hide the font.
 2. **Bind-mounts** the same files directly over the system font files, for files the module folder can't cover (e.g. `/my_product`).
 3. On KernelSU / APatch, `post-mount.sh` runs after all modules are mounted and re-mounts anything that still isn't using your font.
+4. Android can receive **newer versions of system fonts** (such as Google Sans) as updates in `/data/fonts/files`, and those take priority over the system files. If such an update exists for a UI font, PixelFont hides that folder at boot while a custom font is active, so Android uses the replaced system files. Nothing is deleted; Reset + reboot brings the updates back.
 
 Nothing in `/system` or `/product` is changed. These files are replaced:
 

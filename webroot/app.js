@@ -261,10 +261,15 @@ function weightSummary(files) {
   return { multi: false, text: `Single weight${italic ? ' + italic' : ''}` };
 }
 
+// Fonts are loaded by URL from the WebUI folder (the WebView fetches them off the
+// UI thread). Older/other WebUI hosts that can't serve them get base64 instead.
 async function loadFace(f) {
-  if (!f.data) return null;
+  let src;
+  if (f.url) src = `url("${f.url}")`;
+  else if (f.data) src = `url(data:${f.mime};base64,${f.data})`;
+  else return null;
   const family = `pfw_${faceSeq++}`;
-  const face = new FontFace(family, `url(data:${f.mime};base64,${f.data})`, {
+  const face = new FontFace(family, src, {
     weight: f.variable ? '1 1000' : String(f.weight),
     style: f.italic ? 'italic' : 'normal',
   });
@@ -279,26 +284,35 @@ async function loadFace(f) {
 
 const faceStyle = (family, weight, italic) => `font-family:'${family}',sans-serif;font-weight:${weight};font-style:${italic ? 'italic' : 'normal'}`;
 
-// Renders the font itself in the card: a big sample line in the regular face and
-// one chip per weight, each drawn in that weight.
-async function renderLive(card, files) {
+// Loaded fonts per card source (e.g. ["dafont","moduley"]), so cards re-rendered
+// after a tab switch or a new page show instantly without asking the shell again.
+const faceCache = new Map();
+const forgetLibraryFaces = () => { for (const k of faceCache.keys()) if (k.startsWith('["lib"')) faceCache.delete(k); };
+
+async function loadFaces(key, files) {
   const faces = [];
   for (const f of files) {
     const family = await loadFace(f);
-    if (family) faces.push({ ...f, family });
-    f.data = null; // the FontFace holds the font now, drop the base64 copy
+    if (family) faces.push({ file: f.file, weight: f.weight, italic: f.italic, variable: f.variable, family });
   }
-  if (!faces.length) throw new Error('Font could not be rendered');
+  if (!faces.length) throw new Error(files.some((f) => f.url) ? 'URLFAIL' : 'Font could not be rendered');
+  faceCache.set(key, faces);
+  return faces;
+}
+
+// Renders the font itself in the card: a big sample line in the regular face and
+// one chip per weight, each drawn in that weight.
+function drawFaces(card, faces) {
   const regular = faces.reduce((best, f) => {
     const score = (x) => Math.abs(x.weight - 400) + (x.italic ? 1000 : 0) - (x.variable ? 1 : 0);
     return score(f) < score(best) ? f : best;
   });
-  const sum = weightSummary(files);
+  const sum = weightSummary(faces);
   // Fonts that ship width variants (Condensed, Wide…) have several files with the same
   // weight; label those by the part of the filename that differs.
   const stems = faces.map((f) => f.file.replace(/\.[a-z]+$/i, ''));
   let prefix = stems.length > 1 ? stems[0] : '';
-  for (const s of stems) while (prefix && !s.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  for (const st of stems) while (prefix && !st.startsWith(prefix)) prefix = prefix.slice(0, -1);
   const key = (f) => `${f.weight}|${f.italic}`;
   const dupes = new Map();
   faces.forEach((f) => dupes.set(key(f), (dupes.get(key(f)) || 0) + 1));
@@ -321,32 +335,62 @@ async function renderLive(card, files) {
     el('span', { class: `wsum ${sum.multi ? 'multi' : 'single'}`, title: sum.multi ? '' : 'Bold text in the system will look the same as regular text' }, sum.text),
     ...chips,
   );
+  card.dataset.state = 'done';
 }
 
-// Lazy loader: previews load as cards scroll into view, 3 at a time.
+function failCard(card, e) {
+  card.dataset.state = 'failed';
+  card.querySelectorAll('.shimmer').forEach((n) => n.remove());
+  const w = card.querySelector('.weights');
+  if (!w.childElementCount) w.replaceChildren(el('span', { class: 'fnote' }, `Preview unavailable: ${e.message}`));
+}
+
+async function handleResult(card, res) {
+  const key = card.dataset.inspect;
+  try {
+    if (!res || !res.ok) throw new Error((res && res.error) || 'No result');
+    let faces;
+    try {
+      faces = await loadFaces(key, res.files);
+    } catch (e) {
+      if (e.message !== 'URLFAIL') throw e;
+      const r2 = await pf('inspect', ...JSON.parse(key), 'b64');
+      faces = await loadFaces(key, r2.files);
+    }
+    drawFaces(card, faces);
+  } catch (e) {
+    failCard(card, e);
+  }
+}
+
+// Lazy loader: cards that scroll into view are previewed in batches, one root
+// shell call per batch (each call is expensive on Android).
 const queue = [];
-let running = 0;
-const MAX_PARALLEL = 3;
+let batches = 0;
+const BATCH_SIZE = 4;
+const MAX_BATCHES = 2;
 
 function pump() {
-  while (running < MAX_PARALLEL && queue.length) {
-    const card = queue.shift();
-    if (!card.isConnected || card.dataset.state !== 'queued') continue;
-    running++;
-    card.dataset.state = 'loading';
-    const shimmer = el('div', { class: 'shimmer' });
-    card.querySelector('.fpreview').append(shimmer);
-    const args = JSON.parse(card.dataset.inspect);
-    pf('inspect', ...args, '3000000')
-      .then((r) => renderLive(card, r.files))
-      .then(() => { card.dataset.state = 'done'; })
-      .catch((e) => {
-        card.dataset.state = 'failed';
-        shimmer.remove();
-        const w = card.querySelector('.weights');
-        if (!w.childElementCount) w.replaceChildren(el('span', { class: 'fnote' }, `Preview unavailable: ${e.message}`));
-      })
-      .finally(() => { running--; pump(); });
+  while (batches < MAX_BATCHES && queue.length) {
+    const todo = [];
+    while (todo.length < BATCH_SIZE && queue.length) {
+      const card = queue.shift();
+      if (!card.isConnected || card.dataset.state !== 'queued') continue;
+      const cached = faceCache.get(card.dataset.inspect);
+      if (cached) drawFaces(card, cached);
+      else todo.push(card);
+    }
+    if (!todo.length) continue;
+    batches++;
+    todo.forEach((card) => {
+      card.dataset.state = 'loading';
+      card.querySelector('.fpreview').append(el('div', { class: 'shimmer' }));
+    });
+    const args = todo.flatMap((card) => JSON.parse(card.dataset.inspect));
+    pf('inspect-many', ...args)
+      .then((r) => Promise.all(todo.map((card, i) => handleResult(card, r.results[i]))))
+      .catch((e) => todo.forEach((card) => failCard(card, e)))
+      .finally(() => { batches--; pump(); });
   }
 }
 
@@ -365,6 +409,8 @@ const observer = new IntersectionObserver((entries) => {
 }, { rootMargin: '400px 0px' });
 
 function watchCard(card) {
+  const cached = faceCache.get(card.dataset.inspect);
+  if (cached) { drawFaces(card, cached); return; }
   card.dataset.state = 'idle';
   observer.observe(card);
 }
@@ -381,7 +427,7 @@ function rewatchUnfinished() {
 
 /* ------------------------------------------------------------------- browse */
 
-const browse = { kind: 'top', arg: '', page: 0, pages: 1, loading: false, seq: 0, label: 'Top', seen: new Set() };
+const browse = { kind: 'top', arg: '', page: 0, pages: 0, loading: false, seq: 0, label: 'Top', seen: new Set() };
 
 function fillThemeSelect() {
   const sel = $('themeSelect');
@@ -506,7 +552,9 @@ async function fallbackToBrowser(slug) {
 async function downloadFont(slug, name) {
   return busy(`Downloading ${name}…`, async () => {
     try {
-      return await pf('download', slug, name);
+      const r = await pf('download', slug, name);
+      forgetLibraryFaces();
+      return r;
     } catch (e) {
       await fallbackToBrowser(slug);
       return null;
@@ -553,7 +601,7 @@ async function loadDownloads() {
   }
   box.replaceChildren(...list.map((f) => {
     const display = f.name.replace(/\.(zip|ttf|otf)$/i, '');
-    const importIt = () => busy('Importing…', () => pf('import', f.path, display));
+    const importIt = () => busy('Importing…', () => pf('import', f.path, display)).then((r) => { forgetLibraryFaces(); return r; });
     const card = el('div', { class: 'fcard', 'data-inspect': JSON.stringify(['file', f.path]) },
       el('div', { class: 'fhead' },
         el('div', {},
@@ -622,14 +670,12 @@ async function loadLibrary() {
           class: 'btn danger small',
           onclick: async () => {
             const r = await busy('Deleting…', () => pf('delete', f.id));
-            if (r) loadLibrary();
+            if (r) { forgetLibraryFaces(); loadLibrary(); }
           },
         }, 'Delete'),
       ),
     );
-    // Library fonts are local, so they always get a live preview
-    card.dataset.state = 'idle';
-    observer.observe(card);
+    watchCard(card); // library fonts are local, so they always get a live preview
     return card;
   }));
 }
@@ -705,6 +751,7 @@ function reportText() {
   if (lastCheck) {
     lines.push(`Check ran in ${lastCheck.namespace} namespace, ${lastCheck.mounts} font mounts`);
     lastCheck.files.forEach((f) => lines.push(`${CHECK_LABELS[f.status][0]} ${f.path}${f.role ? ` [${f.role}]` : ''}${f.source ? ` <- ${f.source}` : ''}`));
+    if (lastCheck.diag) lines.push('', '--- details ---', lastCheck.diag.trim());
   }
   return lines.join('\n');
 }
@@ -838,7 +885,7 @@ window.addEventListener('pagehide', () => { cleanupTemp(); });
 (async () => {
   fillThemeSelect();
   await cleanupTemp(); // leftovers from a previous session that was killed
-  await loadSettings();
-  refreshStatus();
+  const ready = Promise.all([loadSettings(), refreshStatus()]);
   startListing('top', '', 'Top'); // open on Dafont's Top fonts
+  await ready;
 })();

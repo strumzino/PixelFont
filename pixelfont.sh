@@ -27,6 +27,8 @@ BOOTCOUNT=$DATA/bootcount
 TMPD=$DATA/tmp
 CACHE=$DATA/cache
 LOG=$DATA/pixelfont.log
+TCACHE=$DATA/targets.cache    # font files to replace, cached per Android build
+PREVIEW=${PF_PREVIEW:-$MODDIR/webroot/pv}   # temp preview fonts the WebUI loads by URL
 
 FONT_DIRS=${PF_FONT_DIRS:-"/system/fonts /product/fonts /system/product/fonts /system_ext/fonts /my_product/fonts"}
 XML_FILES=${PF_XML_FILES:-"/system/etc/font_fallback.xml /system/etc/fonts.xml /product/etc/fonts_customization.xml"}
@@ -122,26 +124,6 @@ update_desc() {
 # ---------------------------------------------------------------- roles (areas)
 
 ROLE_IDS="all clock ui text apps"
-
-role_label() {
-  case "$1" in
-    all) echo "Everywhere" ;;
-    clock) echo "Clock" ;;
-    ui) echo "System UI" ;;
-    text) echo "System UI text" ;;
-    apps) echo "Apps" ;;
-  esac
-}
-
-role_desc() {
-  case "$1" in
-    all) echo "Every replaced font, except areas below that have their own font" ;;
-    clock) echo "Clock fonts, such as the lock screen clock (Google Sans Clock)" ;;
-    ui) echo "Status bar, quick settings, notification and Settings headings (Google Sans)" ;;
-    text) echo "Smaller text in quick settings, notifications and system apps (Google Sans Text)" ;;
-    apps) echo "Text in most apps and anything else that uses the default font (Roboto or your phone's own font)" ;;
-  esac
-}
 
 # Same classification in awk, used by plan(), status and the font check.
 AWK_ROLE='
@@ -276,7 +258,21 @@ xml_font_names() {
   done
 }
 
+# The font folders only change with a system update, so the scan is cached per
+# build fingerprint. boot-mount always rescans.
 list_targets() {
+  key="v3|$(getprop ro.build.fingerprint 2>/dev/null)|$FONT_DIRS|$XML_FILES"
+  if [ -s "$TCACHE" ] && [ "$(head -n 1 "$TCACHE")" = "$key" ]; then
+    tail -n +2 "$TCACHE"
+    return 0
+  fi
+  scan_targets > "$TCACHE.$$"
+  { echo "$key"; cat "$TCACHE.$$"; } > "$TCACHE"
+  cat "$TCACHE.$$"
+  rm -f "$TCACHE.$$"
+}
+
+scan_targets() {
   {
     for d in $FONT_DIRS; do
       [ -d "$d" ] || continue
@@ -408,25 +404,45 @@ bind_mounts() { # [check]: bind-mount every planned file (with "check": only fil
 
 # ---------------------------------------------------------------- commands
 
+# Builds the whole status in one awk pass: forking is slow on Android, and the
+# WebUI calls this often.
 cmd_status() {
-  pending=false; roles_pending && pending=true
-  list_targets > "$TMPD/status.$$"
-  counts=$(xawk "$AWK_ROLE"'{ b=$0; sub(/.*\//,"",b); c[role(b)]++; n++ } END { printf "all=%d clock=%d ui=%d text=%d apps=%d", n, c["clock"], c["ui"], c["text"], c["apps"] }' "$TMPD/status.$$")
-  rm -f "$TMPD/status.$$"
-  roles_json=
-  for r in $ROLE_IDS; do
-    id=$(role_font "$r")
-    bid=$(sed -n "s/^$r=//p" "$BOOTED" 2>/dev/null | head -n 1)
-    n=$(printf '%s' "$counts" | tr ' ' '\n' | sed -n "s/^$r=//p")
-    name=; [ -n "$id" ] && name=$(font_name "$id")
-    bname=; [ -n "$bid" ] && bname=$(font_name "$bid")
-    roles_json="$roles_json{\"id\":\"$r\",\"label\":\"$(role_label "$r")\",\"desc\":\"$(jstr "$(role_desc "$r")")\",\"font\":\"$(jstr "$id")\",\"fontName\":\"$(jstr "$name")\",\"booted\":\"$(jstr "$bid")\",\"bootedName\":\"$(jstr "$bname")\",\"targets\":${n:-0}},"
-  done
-  printf '{"ok":true,"pending":%s,"roles":[%s],"root":"%s","android":"%s","sdk":"%s","device":"%s","model":"%s","http":"%s","version":"%s"}\n' \
-    "$pending" "${roles_json%,}" "$(root_impl)" \
-    "$(jstr "$(getprop ro.build.version.release)")" "$(jstr "$(getprop ro.build.version.sdk)")" \
-    "$(jstr "$(getprop ro.product.device)")" "$(jstr "$(getprop ro.product.model)")" "$(http_client)" \
-    "$(jstr "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)")"
+  st=$TMPD/status.$$
+  list_targets > "$st.tgt"
+  for id in $(sed -n 's/^[a-z]*=//p' "$ROLES" "$BOOTED" 2>/dev/null | sort -u); do
+    printf '%s\t%s\n' "$id" "$(font_name "$id")"
+  done > "$st.names"
+  [ -f "$ROLES" ] && cp "$ROLES" "$st.roles" || : > "$st.roles"
+  [ -f "$BOOTED" ] && cp "$BOOTED" "$st.booted" || : > "$st.booted"
+  xawk -F '\t' "$AWK_ROLE"'
+    function js(x) { gsub(/\\/, "\\\\", x); gsub(/"/, "\\\"", x); gsub(/[\001-\037]/, " ", x); return x }
+    FILENAME == NF_ { nm[$1] = $2; next }
+    FILENAME == RF_ { p = index($0, "="); if (p) R[substr($0, 1, p - 1)] = substr($0, p + 1); rs = rs $0 "\n"; next }
+    FILENAME == BF_ { p = index($0, "="); if (p) B[substr($0, 1, p - 1)] = substr($0, p + 1); bs = bs $0 "\n"; next }
+    { b = $0; sub(/.*\//, "", b); c[role(b)]++; c["all"]++ }
+    END {
+      split("all clock ui text apps", ids, " ")
+      L["all"] = "Everywhere"; L["clock"] = "Clock"; L["ui"] = "System UI"; L["text"] = "System UI text"; L["apps"] = "Apps"
+      D["all"] = "Every replaced font, except areas below that have their own font"
+      D["clock"] = "Clock fonts, such as the lock screen clock (Google Sans Clock)"
+      D["ui"] = "Status bar, quick settings, notification and Settings headings (Google Sans)"
+      D["text"] = "Smaller text in quick settings, notifications and system apps (Google Sans Text)"
+      D["apps"] = "Text in most apps and anything else that uses the default font (Roboto or your phone\047s own font)"
+      out = ""
+      for (k = 1; k <= 5; k++) {
+        r = ids[k]; f = R[r]; bf = B[r]
+        out = out (k > 1 ? "," : "") sprintf("{\"id\":\"%s\",\"label\":\"%s\",\"desc\":\"%s\",\"font\":\"%s\",\"fontName\":\"%s\",\"booted\":\"%s\",\"bootedName\":\"%s\",\"targets\":%d}", \
+          r, L[r], js(D[r]), js(f), js(f == "" ? "" : nm[f]), js(bf), js(bf == "" ? "" : nm[bf]), c[r] + 0)
+      }
+      pending = (rs != bs) ? "true" : "false"
+      printf "{\"ok\":true,\"pending\":%s,\"roles\":[%s],\"root\":\"%s\",\"android\":\"%s\",\"sdk\":\"%s\",\"device\":\"%s\",\"model\":\"%s\",\"http\":\"%s\",\"version\":\"%s\"}\n", \
+        pending, out, js(ROOT), js(AND), js(SDK), js(DEV), js(MODEL), js(HTTP), js(VER)
+    }' NF_="$st.names" RF_="$st.roles" BF_="$st.booted" \
+      ROOT="$(root_impl)" AND="$(getprop ro.build.version.release)" SDK="$(getprop ro.build.version.sdk)" \
+      DEV="$(getprop ro.product.device)" MODEL="$(getprop ro.product.model)" HTTP="$(http_client)" \
+      VER="$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)" \
+      "$st.names" "$st.roles" "$st.booted" "$st.tgt"
+  rm -f "$st.tgt" "$st.names" "$st.roles" "$st.booted"
 }
 
 cmd_targets() {
@@ -544,17 +560,19 @@ dafont_zip() { # <slug> -> path of the downloaded zip (cached, so preview + use 
   echo "$z"
 }
 
-# Lists every face in a font with its weight / italic / variable flag and the
-# font data (base64) so the WebUI can render each weight.
-# Extracted files live in a per-call temp dir that is deleted before returning.
-cmd_inspect() { # lib <id> | dafont <slug> | file <path>   [max bytes of font data]
-  budget=${3:-8388608}
-  case "$budget" in ''|*[!0-9]*) budget=8388608 ;; esac
+# Lists every face in a font with its weight / italic / variable flag.
+# Default ("url" mode): the font files are placed in the WebUI folder (webroot/pv)
+# and only their URLs are returned, so the WebView loads them itself instead of
+# receiving megabytes of base64 through the shell bridge (which is slow).
+# "b64" mode embeds the data instead, as a fallback.
+cmd_inspect() { # lib <id> | dafont <slug> | file <path>   [url|b64]
+  mode=${3:-url}
+  budget=3145728
   work=$TMPD/inspect.$$
   case "$1" in
     lib)
-      d=$LIB/$2
       case "$2" in ''|*/*|.|..) die "Invalid id" ;; esac
+      d=$LIB/$2
       [ -d "$d" ] || die "Font '$2' is not in the library" ;;
     dafont)
       case "$2" in ''|*[!a-z0-9_]*) die "Invalid Dafont font id: $2" ;; esac
@@ -565,27 +583,63 @@ cmd_inspect() { # lib <id> | dafont <slug> | file <path>   [max bytes of font da
       [ -f "$2" ] || die "File not found: $2"
       d=$work/fonts
       collect_fonts "$2" "$d" ;;
-    *) die "Usage: inspect lib <id> | dafont <slug> | file <path>" ;;
+    *) die "Usage: inspect lib <id> | dafont <slug> | file <path> [url|b64]" ;;
   esac
   mkdir -p "$work"
   style_list "$d" | sort -t "$TAB" -k3,3n -k2,2n > "$work/list"
   [ -s "$work/list" ] || { rm -rf "${work:?}"; die "No usable .ttf/.otf font found"; }
+  if [ "$mode" = url ]; then
+    key=$(date +%s)$$
+    pv=$PREVIEW/$key
+    mkdir -p "$pv"
+  fi
   printf '{"ok":true,"files":['
   sep=
   while IFS="$TAB" read -r f w i v; do
     sz=$(stat -c %s "$d/$f" 2>/dev/null || echo 0)
     case "$f" in *.otf) mime=font/otf ;; *) mime=font/ttf ;; esac
-    printf '%s{"file":"%s","weight":%s,"italic":%s,"variable":%s,"size":%s,"mime":"%s","data":"' \
+    printf '%s{"file":"%s","weight":%s,"italic":%s,"variable":%s,"size":%s,"mime":"%s"' \
       "$sep" "$(jstr "$f")" "$w" "$([ "$i" = 1 ] && echo true || echo false)" "$([ "$v" = 1 ] && echo true || echo false)" "$sz" "$mime"
-    if [ "$sz" -le "$budget" ]; then
+    if [ "$mode" = url ]; then
+      ln "$d/$f" "$pv/$f" 2>/dev/null || cp "$d/$f" "$pv/$f"
+      chmod 0644 "$pv/$f" 2>/dev/null
+      printf ',"url":"pv/%s/%s"' "$key" "$f"
+    elif [ "$sz" -le "$budget" ]; then
       budget=$((budget - sz))
+      printf ',"data":"'
       if command -v base64 >/dev/null 2>&1; then base64 < "$d/$f"; else "$BB" base64 < "$d/$f"; fi | tr -d '\n\r '
+      printf '"'
     fi
-    printf '"}'
+    printf '}'
     sep=,
   done < "$work/list"
   printf ']}\n'
   rm -rf "${work:?}"
+}
+
+# Several inspects in one call, run in parallel: inspect-many <kind> <arg> [<kind> <arg> ...]
+# One root shell instead of one per font keeps the WebUI responsive.
+cmd_inspect_many() {
+  m=$TMPD/many.$$
+  mkdir -p "$m"
+  n=0
+  while [ $# -ge 2 ]; do
+    sh "$MODDIR/pixelfont.sh" inspect "$1" "$2" > "$m/$n" 2>/dev/null &
+    n=$((n + 1))
+    shift 2
+  done
+  wait
+  printf '{"ok":true,"results":['
+  k=0; sep=
+  while [ $k -lt $n ]; do
+    r=$(cat "$m/$k" 2>/dev/null)
+    [ -n "$r" ] || r='{"ok":false,"error":"No output"}'
+    printf '%s%s' "$sep" "$r"
+    sep=,
+    k=$((k + 1))
+  done
+  printf ']}\n'
+  rm -rf "${m:?}"
 }
 
 # Lists one page of Dafont fonts.
@@ -663,7 +717,7 @@ high_bytes() { # the 128 bytes 0x80..0xFF, in order
 
 # Deletes every temporary file (preview downloads, extracted fonts, scratch lists).
 cmd_cleanup() {
-  rm -rf "${CACHE:?}" "${TMPD:?}"
+  rm -rf "${CACHE:?}" "${TMPD:?}" "${PREVIEW:?}"
   mkdir -p "$TMPD"
   echo '{"ok":true}'
 }
@@ -671,7 +725,7 @@ cmd_cleanup() {
 dir_kb() { [ -d "$1" ] && du -sk "$1" 2>/dev/null | cut -f1 || echo 0; }
 
 cmd_storage() {
-  printf '{"ok":true,"tempKB":%s,"libraryKB":%s}\n' "$(( $(dir_kb "$CACHE") + $(dir_kb "$TMPD") ))" "$(dir_kb "$LIB")"
+  printf '{"ok":true,"tempKB":%s,"libraryKB":%s}\n' "$(( $(dir_kb "$CACHE") + $(dir_kb "$TMPD") + $(dir_kb "$PREVIEW") ))" "$(dir_kb "$LIB")"
 }
 
 # WebUI settings, stored as key=value lines in $DATA/ui.conf
@@ -777,6 +831,7 @@ cmd_check() {
   ns_note=app
   [ "$(readlink /proc/self/ns/mnt 2>/dev/null)" = "$(readlink /proc/1/ns/mnt 2>/dev/null)" ] && ns_note=global
   ck=$TMPD/check.$$
+  rm -f "$TCACHE"
   plan > "$ck.plan"
   list_targets > "$ck.tgt"
   {
@@ -790,7 +845,25 @@ cmd_check() {
     FILENAME == PF { split($0, c, "\t"); src[c[2]] = c[1]; next }
     FILENAME == TF { tg[$0] = 1; next }
     { b = $0; sub(/.*\//, "", b); print $0 "\t" (($0 in tg) ? role(b) : "") "\t" src[$0] }' "$ck.plan" "$ck.tgt" "$ck.all" > "$ck.rows"
-  printf '{"ok":true,"namespace":"%s","mounts":%s,"files":[' "$ns_note" "$(grep -c ' /[a-z_/]*fonts/' /proc/self/mounts 2>/dev/null || echo 0)"
+  # Raw details for troubleshooting (shown in the copied report)
+  {
+    echo "fingerprint: $(getprop ro.build.fingerprint)"
+    for x in $XML_FILES /product/etc/fonts_customization.xml /system_ext/etc/fonts_customization.xml; do
+      [ -f "$x" ] || continue
+      echo "== $x"
+      case "$x" in
+        *customization*) grep -oE '<family[^>]*>|[A-Za-z0-9_.-]+\.(ttf|otf)' "$x" 2>/dev/null | head -n 80 ;;
+        *) xawk '/<family/ { inf = ($0 ~ /name="sans-serif"/) } inf' "$x" 2>/dev/null | grep -oE '<family[^>]*>|[A-Za-z0-9_.-]+\.(ttf|otf)' | head -n 30 ;;
+      esac
+    done | xawk '!seen[$0]++'
+    echo "== font mounts"
+    grep -E ' /[^ ]*fonts' /proc/self/mounts 2>/dev/null | cut -d' ' -f1-3 | head -n 60
+    echo "== /data/fonts"
+    find /data/fonts -maxdepth 3 2>/dev/null | head -n 40
+  } > "$ck.diag" 2>/dev/null
+  diag=$(sed 's/\\/\\\\/g; s/"/\\"/g' "$ck.diag" | tr -d '\r' | xawk '{ printf "%s\\n", $0 }')
+  mc=$(grep -c ' /[a-z_/]*fonts/' /proc/self/mounts 2>/dev/null); mc=${mc:-0}
+  printf '{"ok":true,"namespace":"%s","mounts":%s,"diag":"%s","files":[' "$ns_note" "$mc" "$diag"
   sep=
   while IFS="$TAB" read -r f role src; do
     if [ -n "$src" ]; then
@@ -801,7 +874,7 @@ cmd_check() {
     sep=,
   done < "$ck.rows"
   printf ']}\n'
-  rm -f "$ck.plan" "$ck.tgt" "$ck.all" "$ck.rows"
+  rm -f "$ck.plan" "$ck.tgt" "$ck.all" "$ck.rows" "$ck.diag"
 }
 
 # Called from post-fs-data.sh: before zygote starts and before the root manager
@@ -823,11 +896,38 @@ cmd_boot_mount() {
     return 0
   fi
   echo $((c + 1)) > "$BOOTCOUNT"
+  rm -f "$TCACHE"
   chcon -R "$FONT_CTX" "$ACTIVE" 2>/dev/null
   sync_tree
   log "boot: $(tr '\n' ' ' < "$ROLES")- $(bind_mounts)"
+  hide_updated_fonts
   cp "$ROLES" "$BOOTED"
   update_desc
+}
+
+# Android can receive newer versions of system fonts (e.g. Google Sans) as
+# "updatable fonts" in /data/fonts/files, and prefers them over the files in
+# /system and /product, so replacing the system files has no effect for them.
+# If such an update exists for a UI font, hide the folder behind an empty one
+# for this boot (nothing is deleted; it comes back after Reset + reboot).
+hide_updated_fonts() {
+  [ -d /data/fonts/files ] || return 0
+  hit=$(find /data/fonts/files -type f \( -name '*.ttf' -o -name '*.otf' \) 2>/dev/null | while read -r f; do
+    b=${f##*/}
+    is_excluded "$b" && continue
+    is_ui_font "$b" && echo "$b"
+  done | sort -u | tr '\n' ' ')
+  [ -n "$hit" ] || return 0
+  e=$DATA/no_font_updates
+  mkdir -p "$e"
+  chown 1000:1000 "$e" 2>/dev/null
+  chmod 0700 "$e"
+  chcon u:object_r:font_data_file:s0 "$e" 2>/dev/null
+  if mount -o bind "$e" /data/fonts/files 2>/dev/null; then
+    log "hid updated system fonts in /data/fonts so your font is used: $hit"
+  else
+    log "could not hide updated system fonts in /data/fonts: $hit"
+  fi
 }
 
 # Called from post-mount.sh (KernelSU / APatch) after all modules are mounted:
@@ -840,7 +940,7 @@ cmd_boot_remount() {
 # Called from service.sh once boot has completed.
 cmd_boot_done() {
   echo 0 > "$BOOTCOUNT"
-  rm -rf "${TMPD:?}" "${CACHE:?}" 2>/dev/null
+  rm -rf "${TMPD:?}" "${CACHE:?}" "${PREVIEW:?}" 2>/dev/null
   update_desc
 }
 
@@ -873,6 +973,7 @@ case "$cmd" in
   reset) cmd_reset ;;
   delete|remove) cmd_delete "$@" ;;
   inspect|preview) cmd_inspect "$@" ;;
+  inspect-many) cmd_inspect_many "$@" ;;
   open) cmd_open "$@" ;;
   reboot) cmd_reboot ;;
   log) cmd_log ;;

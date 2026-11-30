@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.4.0
+- **Much smoother UI:**
+  - Live previews no longer send each font through the root-shell bridge as base64 text (up to ~1 MB per font). The WebView now loads fonts by URL from a temporary folder, and several previews share one root call.
+  - Previews are cached in the page, so switching tabs is instant.
+  - Off-screen cards skip layout, and the loading bar runs on the GPU.
+  - Fixed the Top list being downloaded twice at startup.
+- `status` builds its result in one pass (190 → 26 helper processes), and the system font scan is cached per Android build.
+- **Google Sans fix attempt:** if Android has received an updated Google Sans (or another UI font) in `/data/fonts`, it overrides the system files. PixelFont now hides those updates at boot while a custom font is active.
+- Font check: the copied report now includes the Pixel font configuration, font mounts and `/data/fonts` contents. Fixed the check failing when no font mounts exist.
+
 ## v1.3.0
 - **Fix:** fonts in `/product` (Google Sans: status bar clock, quick settings) or `/system` could stay stock when another module's mount hid PixelFont's bind mounts. The font is now also shipped in the module's own `system/` tree, so the root manager mounts it with everything else. On KernelSU / APatch, `post-mount.sh` repairs anything still hidden.
 - **Different fonts per area:** Everywhere, Clock, System UI, System UI text and Apps. Choose the area when you tap *Use font…*; clear an area with ✕ on the status card.
